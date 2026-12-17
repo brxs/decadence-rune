@@ -56,7 +56,6 @@ pub struct HostAppState {
     pub viewport_h: f32,
     ui_dirty: bool,
     last_proj_hash: u64,
-    render_accum: f32,
 }
 
 impl Default for HostAppState {
@@ -100,7 +99,6 @@ impl Default for HostAppState {
             viewport_h: 900.0,
             ui_dirty: true,
             last_proj_hash: 0,
-            render_accum: 1.0,
         }
     }
 }

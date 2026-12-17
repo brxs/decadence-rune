@@ -375,7 +375,9 @@ fn build_onboarding_panel(s: &PhoneAppState, th: &PhoneTheme) -> El {
     } else {
         "IROH_TICKET_OK"
     };
-    let connecting = s.net_status() == "connecting";
+    let status = s.net_status();
+    let connecting = status == "connecting" || (s.onboarding && status == "connected");
+    let stage = s.net_stage();
     let err_msg = s.last_error();
 
     let mut panel = col()
@@ -486,11 +488,15 @@ fn build_onboarding_panel(s: &PhoneAppState, th: &PhoneTheme) -> El {
     }
 
     let btn_label = if connecting {
-        "JACKING IN // IROH_HANDSHAKE..."
+        if stage.is_empty() {
+            "JACKING IN // IROH_HANDSHAKE...".to_string()
+        } else {
+            format!("JACKING IN // {stage}...")
+        }
     } else if s.last_error().is_some() {
-        "RETRY // JACK IN"
+        "RETRY // JACK IN".to_string()
     } else {
-        "JACK IN // CONNECT"
+        "JACK IN // CONNECT".to_string()
     };
 
     let jack_in_btn = row()

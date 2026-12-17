@@ -16,12 +16,39 @@ use iroh::{EndpointAddr, EndpointId, RelayUrl, TransportAddr};
 const TICKET_VERSION: u8 = 0x01;
 const ENDPOINT_ID_LEN: usize = 32;
 
+/// Strips any trailing DNS root dot from a [`RelayUrl`]'s hostname
+/// (e.g. `https://euc1-1.relay.n0.iroh.link./` -> `https://euc1-1.relay.n0.iroh.link/`).
+///
+/// Safari / iOS WebKit fails TLS SNI & WebSocket handshakes when hostnames end with `.`.
+pub fn normalize_relay_url(url: &RelayUrl) -> RelayUrl {
+    let raw = url.as_str();
+    let Some(scheme_end) = raw.find("://") else {
+        return url.clone();
+    };
+    let after_scheme = scheme_end + 3;
+    let host_end = raw[after_scheme..]
+        .find(['/', '?', '#', ':'])
+        .map(|i| after_scheme + i)
+        .unwrap_or(raw.len());
+    let host = &raw[after_scheme..host_end];
+    if let Some(trimmed) = host.strip_suffix('.') {
+        let mut normalized = String::with_capacity(raw.len());
+        normalized.push_str(&raw[..after_scheme]);
+        normalized.push_str(trimmed);
+        normalized.push_str(&raw[host_end..]);
+        if let Ok(parsed) = normalized.parse::<RelayUrl>() {
+            return parsed;
+        }
+    }
+    url.clone()
+}
+
 /// Encodes an [`EndpointAddr`] into a compact URL-safe ticket string.
 ///
-/// Only the endpoint's [`EndpointId`] and its relay URL(s) are included, keeping QR codes
+/// Only the endpoint's [`EndpointId`] and its normalized relay URL(s) are included, keeping QR codes
 /// crisp and scannable for browser WASM relay-mode connections.
 pub fn encode_ticket(addr: &EndpointAddr) -> String {
-    let relays: Vec<&str> = addr.relay_urls().map(|r| r.as_str()).collect();
+    let relays: Vec<RelayUrl> = addr.relay_urls().map(normalize_relay_url).collect();
     let relay_count = relays.len().min(u8::MAX as usize);
 
     let mut buf = Vec::with_capacity(1 + ENDPOINT_ID_LEN + 1 + 48);
@@ -30,7 +57,7 @@ pub fn encode_ticket(addr: &EndpointAddr) -> String {
     buf.push(relay_count as u8);
 
     for relay in relays.into_iter().take(relay_count) {
-        let bytes = relay.as_bytes();
+        let bytes = relay.as_str().as_bytes();
         let len = bytes.len().min(u16::MAX as usize) as u16;
         buf.extend_from_slice(&len.to_be_bytes());
         buf.extend_from_slice(&bytes[..len as usize]);
@@ -97,7 +124,7 @@ pub fn parse_ticket(ticket: &str) -> Result<EndpointAddr, String> {
         let relay_url: RelayUrl = url_str
             .parse()
             .map_err(|e| format!("invalid relay URL '{url_str}' in ticket: {e}"))?;
-        addrs.push(TransportAddr::Relay(relay_url));
+        addrs.push(TransportAddr::Relay(normalize_relay_url(&relay_url)));
     }
 
     Ok(EndpointAddr::from_parts(id, addrs))
@@ -190,8 +217,9 @@ mod tests {
 
         let parsed = parse_ticket(&ticket).expect("parse_ticket should succeed");
         assert_eq!(parsed.id, addr.id);
+        let expected_relay: RelayUrl = "https://use1-1.relay.iroh.network/".parse().unwrap();
         let parsed_relays: Vec<&RelayUrl> = parsed.relay_urls().collect();
-        assert_eq!(parsed_relays, vec![&relay]);
+        assert_eq!(parsed_relays, vec![&expected_relay]);
 
         // Also accept `#join=` prefix.
         let prefixed = format!("#join={ticket}");

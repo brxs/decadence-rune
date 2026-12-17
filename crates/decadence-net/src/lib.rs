@@ -22,29 +22,97 @@ use bytes::Bytes;
 use decadence_core::protocol::{ClientMsg, HostMsg};
 use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
 use iroh::endpoint::{Builder as EndpointBuilder, Connection, presets};
-use iroh::{Endpoint, RelayMode};
+use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, Watcher};
 use tokio::sync::mpsc;
 
-pub use crate::ticket::{encode_ticket, parse_ticket};
+pub use crate::ticket::{encode_ticket, normalize_relay_url, parse_ticket};
 
 /// Application-Layer Protocol Negotiation identifier for Decadence Rune.
 pub const ALPN: &[u8] = b"decadence-rune/1";
 
+/// Default n0 production relay URLs without trailing DNS root dots.
+///
+/// Iroh's built-in `RelayMode::Default` uses FQDN hostnames ending in `.`
+/// (`euc1-1.relay.n0.iroh.link.`), which causes Safari / iOS WebKit TLS SNI
+/// and WebSocket handshakes to fail or hang indefinitely.
+const BROWSER_SAFE_N0_RELAYS: [&str; 4] = [
+    "https://use1-1.relay.n0.iroh.link/",
+    "https://usw1-1.relay.n0.iroh.link/",
+    "https://euc1-1.relay.n0.iroh.link/",
+    "https://aps1-1.relay.n0.iroh.link/",
+];
+
+fn browser_safe_n0_relay_map() -> RelayMap {
+    RelayMap::from_iter(
+        BROWSER_SAFE_N0_RELAYS
+            .iter()
+            .filter_map(|u| u.parse::<RelayUrl>().ok()),
+    )
+}
+
 /// Configures an Iroh endpoint builder equivalent to `presets::N0` (Number 0 default
-/// relay servers + n0 Pkarr/DNS address lookup), backed by the pure-Rust
-/// `rustls-rustcrypto` TLS provider so `wasm32-unknown-unknown` builds cleanly with
-/// zero C/assembly cross-compilation dependencies.
+/// relay servers without trailing dots for Safari/WebKit compatibility + n0 Pkarr/DNS
+/// address lookup), backed by the pure-Rust `rustls-rustcrypto` TLS provider so
+/// `wasm32-unknown-unknown` builds cleanly with zero C/assembly dependencies.
 fn n0_endpoint_builder() -> EndpointBuilder {
     let builder = Endpoint::builder(presets::Empty)
         .crypto_provider(quic_crypto::provider())
         .address_lookup(PkarrPublisher::n0_dns())
         .address_lookup(PkarrResolver::n0_dns())
-        .relay_mode(RelayMode::Default);
+        .relay_mode(RelayMode::Custom(browser_safe_n0_relay_map()));
 
     #[cfg(not(target_arch = "wasm32"))]
     let builder = builder.address_lookup(iroh::address_lookup::DnsAddressLookup::n0_dns());
 
     builder
+}
+
+#[cfg(target_arch = "wasm32")]
+fn log_net(msg: &str) {
+    web_sys::console::info_1(&wasm_bindgen::JsValue::from_str(msg));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn log_net(_msg: &str) {}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function net_sleep_ms(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+"#)]
+extern "C" {
+    fn net_sleep_ms(ms: u32) -> js_sys::Promise;
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn with_timeout<F, T>(ms: u32, label: &str, fut: F) -> Result<T, String>
+where
+    F: std::future::Future<Output = T>,
+{
+    use std::task::Poll;
+
+    let mut fut = std::pin::pin!(fut);
+    let mut timer = std::pin::pin!(wasm_bindgen_futures::JsFuture::from(net_sleep_ms(ms)));
+
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(val) = fut.as_mut().poll(cx) {
+            return Poll::Ready(Ok(val));
+        }
+        if timer.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(format!("{label} timed out after {}s", ms / 1000)));
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn with_timeout<F, T>(_ms: u32, _label: &str, fut: F) -> Result<T, String>
+where
+    F: std::future::Future<Output = T>,
+{
+    Ok(fut.await)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -196,14 +264,21 @@ async fn host_accept_loop(endpoint: Endpoint, state: Arc<Mutex<HostState>>) {
         spawn_task(async move {
             let conn = match incoming.await {
                 Ok(c) => c,
-                Err(_) => return,
+                Err(err) => {
+                    log_net(&format!("[HOST_NET] incoming handshake error: {err}"));
+                    return;
+                }
             };
 
             let peer_id = conn.remote_id().to_string();
+            log_net(&format!("[HOST_NET] peer connected: {peer_id}"));
 
             let (mut send_stream, mut recv_stream) = match conn.accept_bi().await {
                 Ok(streams) => streams,
-                Err(_) => return,
+                Err(err) => {
+                    log_net(&format!("[HOST_NET] accept_bi error from {peer_id}: {err}"));
+                    return;
+                }
             };
 
             let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -291,30 +366,86 @@ pub struct ClientNet {
 }
 
 impl ClientNet {
-    /// Parses a join ticket, binds an Iroh [`Endpoint`] (`presets::N0`), waits for
-    /// [`Endpoint::online()`], and connects to the Host using [`ALPN`].
+    /// Parses a join ticket, binds an Iroh [`Endpoint`], waits for [`Endpoint::online()`],
+    /// and connects to the Host using [`ALPN`].
     pub async fn connect(ticket: &str) -> Result<Self, String> {
-        let host_addr = parse_ticket(ticket)?;
+        Self::connect_with_progress(ticket, |_| {}).await
+    }
 
-        let endpoint = n0_endpoint_builder()
+    /// Same as [`Self::connect`], reporting live handshake stages (`BINDING_IROH`,
+    /// `CONNECTING_RELAY`, `DIALING_HOST`, `OPENING_STREAM`) and enforcing browser-safe
+    /// timeouts so mobile Safari/WebKit never hangs silently.
+    pub async fn connect_with_progress<F>(ticket: &str, mut on_stage: F) -> Result<Self, String>
+    where
+        F: FnMut(&str),
+    {
+        let host_addr = parse_ticket(ticket)?;
+        let relays: Vec<RelayUrl> = host_addr
+            .relay_urls()
+            .map(normalize_relay_url)
+            .collect();
+
+        on_stage("BINDING_IROH");
+        log_net(&format!(
+            "[PHONE_NET] binding client endpoint (host_relays={})",
+            relays.len()
+        ));
+
+        // When the ticket already includes the Host's relay URL(s), dial that exact relay
+        // directly instead of probing all 4 global regions or publishing to Pkarr.
+        let builder = if !relays.is_empty() {
+            Endpoint::builder(presets::Empty)
+                .crypto_provider(quic_crypto::provider())
+                .relay_mode(RelayMode::Custom(RelayMap::from_iter(relays)))
+        } else {
+            n0_endpoint_builder()
+        };
+
+        let endpoint = builder
             .bind()
             .await
             .map_err(|e| format!("failed to bind client iroh endpoint: {e}"))?;
 
-        endpoint.online().await;
+        on_stage("CONNECTING_RELAY");
+        log_net("[PHONE_NET] waiting for relay WebSocket online...");
+        if let Err(timeout_err) = with_timeout(12_000, "relay connect", endpoint.online()).await {
+            let detail = endpoint
+                .home_relay_status()
+                .get()
+                .into_iter()
+                .filter_map(|st| {
+                    st.last_error()
+                        .map(|e| format!("{} ({e})", st.url()))
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            let msg = if detail.is_empty() {
+                timeout_err
+            } else {
+                format!("{timeout_err}: {detail}")
+            };
+            log_net(&format!("[PHONE_NET] relay online failed: {msg}"));
+            return Err(msg);
+        }
 
-        let conn = endpoint
-            .connect(host_addr, ALPN)
-            .await
+        on_stage("DIALING_HOST");
+        log_net(&format!("[PHONE_NET] dialing host {}", host_addr.id));
+        let conn = with_timeout(15_000, "host QUIC dial", endpoint.connect(host_addr, ALPN))
+            .await?
             .map_err(|e| format!("failed to connect to host: {e}"))?;
 
-        let (mut send_stream, mut recv_stream) = conn
-            .open_bi()
-            .await
-            .map_err(|e| format!("failed to open bidirectional stream: {e}"))?;
+        on_stage("OPENING_STREAM");
+        log_net("[PHONE_NET] opening bidirectional stream...");
+        let (mut send_stream, mut recv_stream) =
+            with_timeout(8_000, "open bi-stream", conn.open_bi())
+                .await?
+                .map_err(|e| format!("failed to open bidirectional stream: {e}"))?;
 
         // Send a 0-length handshake frame so the host's `accept_bi()` wakes immediately.
-        framing::write_handshake(&mut send_stream).await?;
+        with_timeout(8_000, "stream handshake", framing::write_handshake(&mut send_stream))
+            .await??;
+
+        log_net("[PHONE_NET] stream open & handshake sent");
 
         let state = Arc::new(Mutex::new(ClientState {
             incoming: Vec::new(),

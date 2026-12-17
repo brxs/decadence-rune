@@ -31,8 +31,10 @@ const STORAGE_AVATAR: &str = "decadence_phone_avatar";
 struct NetSlot {
     client: Option<ClientNet>,
     status: String,
+    stage: String,
     last_error: Option<String>,
     waker: Option<Waker>,
+    dirty: bool,
 }
 
 /// Complete domain + 3D + networking state for the pure Rune Phone Controller.
@@ -62,7 +64,6 @@ pub struct PhoneAppState {
     awaken_anim: f32,
     pub(crate) commit_flash: f32,
     pub(crate) volunteering: bool,
-    render_accum: f32,
     last_ui_sig: u32,
 
     pub(crate) last_event_text: String,
@@ -103,8 +104,10 @@ impl Default for PhoneAppState {
             net: Rc::new(RefCell::new(NetSlot {
                 client: None,
                 status: "standby".to_string(),
+                stage: String::new(),
                 last_error: None,
                 waker: None,
+                dirty: false,
             })),
             snapshot: None,
             ticket,
@@ -127,7 +130,6 @@ impl Default for PhoneAppState {
             awaken_anim: 0.0,
             commit_flash: 0.0,
             volunteering: false,
-            render_accum: 1.0,
             last_ui_sig: 0,
             last_event_text: "AWAITING_JACK_IN // SELECT_AVATAR".to_string(),
         }
@@ -152,6 +154,10 @@ impl PhoneAppState {
 
     pub(crate) fn net_status(&self) -> String {
         self.net.borrow().status.clone()
+    }
+
+    pub(crate) fn net_stage(&self) -> String {
+        self.net.borrow().stage.clone()
     }
 
     pub(crate) fn last_error(&self) -> Option<String> {
@@ -292,12 +298,25 @@ impl PhoneAppState {
             let mut slot = self.net.borrow_mut();
             slot.client = None;
             slot.status = "connecting".to_string();
+            slot.stage = "BINDING_IROH".to_string();
             slot.last_error = None;
+            slot.dirty = true;
         }
 
         let net_slot = Rc::clone(&self.net);
         spawn_local(async move {
-            match ClientNet::connect(&ticket).await {
+            let stage_slot = Rc::clone(&net_slot);
+            let res = ClientNet::connect_with_progress(&ticket, move |stage| {
+                let mut slot = stage_slot.borrow_mut();
+                slot.stage = stage.to_string();
+                slot.dirty = true;
+                if let Some(w) = slot.waker.as_ref() {
+                    w();
+                }
+            })
+            .await;
+
+            match res {
                 Ok(client) => {
                     client.send(&ClientMsg::Join {
                         player_id,
@@ -306,7 +325,9 @@ impl PhoneAppState {
                     });
                     let mut slot = net_slot.borrow_mut();
                     slot.status = "connected".to_string();
+                    slot.stage = "AWAITING_WELCOME".to_string();
                     slot.client = Some(client);
+                    slot.dirty = true;
                     if let Some(w) = slot.waker.as_ref() {
                         w();
                     }
@@ -314,7 +335,9 @@ impl PhoneAppState {
                 Err(err) => {
                     let mut slot = net_slot.borrow_mut();
                     slot.status = format!("disconnected: {err}");
+                    slot.stage.clear();
                     slot.last_error = Some(err);
+                    slot.dirty = true;
                     if let Some(w) = slot.waker.as_ref() {
                         w();
                     }
@@ -429,6 +452,10 @@ impl PhoneAppState {
         let mut changed = false;
         let messages = {
             let mut slot = self.net.borrow_mut();
+            if slot.dirty {
+                slot.dirty = false;
+                changed = true;
+            }
             let msgs = slot
                 .client
                 .as_ref()

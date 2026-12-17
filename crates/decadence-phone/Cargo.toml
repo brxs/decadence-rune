@@ -1,0 +1,28 @@
+[package]
+name = "decadence-phone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phone 3D controller WASM app for Decadence Rune (pure Rune + Relic)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+decadence-core.workspace = true
+decadence-net.workspace = true
+relic.workspace = true
+relic-rune.workspace = true
+rune.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { version = "0.3", features = [
+    "console",
+    "Location",
+    "Navigator",
+    "Storage",
+    "Window",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom.workspace = true

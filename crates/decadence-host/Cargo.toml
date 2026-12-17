@@ -3,7 +3,7 @@ name = "decadence-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Host 3D ritual table pure Rune + Relic WASM app for Decadence Rune"
+description = "Host 3D ritual table pure Rune + Relic WASM app for Decadence"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

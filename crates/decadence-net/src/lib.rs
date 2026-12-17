@@ -1,4 +1,4 @@
-//! Real browser WASM Iroh 1.7 QUIC-over-relay networking layer for Decadence Rune.
+//! Real browser WASM Iroh 1.7 QUIC-over-relay networking layer for Decadence.
 //!
 //! Provides non-blocking, `requestAnimationFrame`-friendly [`HostNet`] and [`ClientNet`]
 //! handles built on [`iroh`] 1.7 (`presets::N0`) using:
@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 
 pub use crate::ticket::{encode_ticket, normalize_relay_url, parse_ticket};
 
-/// Application-Layer Protocol Negotiation identifier for Decadence Rune.
+/// Application-Layer Protocol Negotiation identifier for Decadence.
 pub const ALPN: &[u8] = b"decadence-rune/1";
 
 /// Default n0 production relay URLs without trailing DNS root dots.

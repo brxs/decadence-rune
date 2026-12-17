@@ -1,4 +1,4 @@
-# decadence-rune
+# Decadence
 
 A multiplayer cyber-occult card divination game grounded in the CCRU's **Decadence** and
 **Subdecadence** rules, played across a shared desktop console and connected phones. A desktop

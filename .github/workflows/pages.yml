@@ -1,4 +1,4 @@
-name: Deploy Decadence Rune to GitHub Pages
+name: Deploy Decadence to GitHub Pages
 
 on:
   push:
@@ -62,6 +62,8 @@ jobs:
           wasm-bindgen --target web --no-typescript --remove-name-section \
             --out-dir web/pkg/phone \
             target/wasm32-unknown-unknown/release/decadence_phone.wasm
+          SHORT_SHA="${GITHUB_SHA::8}"
+          sed -i "s/__BUILD_VERSION__/${SHORT_SHA}/g" web/index.html
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

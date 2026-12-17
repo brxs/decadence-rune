@@ -3,7 +3,7 @@ name = "decadence-phone"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Phone 3D controller WASM app for Decadence Rune (pure Rune + Relic)"
+description = "Phone 3D controller WASM app for Decadence (pure Rune + Relic)"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

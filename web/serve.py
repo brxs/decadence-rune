@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency compressed static HTTP server for Decadence Rune (web/)."""
+"""Zero-dependency compressed static HTTP server for Decadence (web/)."""
 
 from __future__ import annotations
 

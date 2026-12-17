@@ -1,4 +1,4 @@
-//! 100% pure Rune UI overlay for the Decadence Rune Phone 3D Controller.
+//! 100% pure Rune UI overlay for the Decadence Phone 3D Controller.
 
 use decadence_core::deck::GameMode;
 use decadence_core::game::GamePhase;

@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <link rel="icon" href="data:," />
-<title>DECADENCE RUNE // CCRU RITUAL CONSOLE</title>
+<title>DECADENCE // CCRU RITUAL CONSOLE</title>
 <style>
   html, body {
     margin: 0;
@@ -82,7 +82,7 @@
 </head>
 <body>
 <div id="boot-screen" role="status" aria-live="polite">
-  <div class="boot-title">DECADENCE RUNE // CCRU RITUAL CONSOLE</div>
+  <div class="boot-title">DECADENCE // CCRU RITUAL CONSOLE</div>
   <div class="boot-status"><span id="boot-msg">INITIALIZING WASM + WEBGPU</span><span class="boot-cursor" aria-hidden="true"></span></div>
 </div>
 <script type="module">
@@ -122,12 +122,14 @@ const observer = new MutationObserver(() => {
 if (!navigator.gpu) {
   showError("WebGPU required (Chrome / Edge / Safari).");
 } else {
+  const v = "__BUILD_VERSION__";
+  const q = v.startsWith("__") ? "" : `?v=${v}`;
   const isPhone = location.hash.startsWith("#join=");
   const base = isPhone
     ? "./pkg/phone/decadence_phone"
     : "./pkg/host/decadence_host";
-  const jsUrl = `${base}.js`;
-  const wasmUrl = `${base}_bg.wasm`;
+  const jsUrl = `${base}.js${q}`;
+  const wasmUrl = `${base}_bg.wasm${q}`;
 
   if (bootMsg) {
     bootMsg.textContent = isPhone
@@ -152,7 +154,7 @@ if (!navigator.gpu) {
   } catch (err) {
     observer.disconnect();
     console.error("[BOOT] initialization failed:", err);
-    showError("WebGPU initialization failed. Check console for details.");
+    showError(`Boot failed: ${err?.message || err}`);
   }
 }
 </script>

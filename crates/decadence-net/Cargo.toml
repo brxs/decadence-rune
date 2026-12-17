@@ -3,7 +3,7 @@ name = "decadence-net"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Iroh P2P relay networking layer for Decadence Rune"
+description = "Iroh P2P relay networking layer for Decadence"
 
 [lib]
 crate-type = ["rlib"]

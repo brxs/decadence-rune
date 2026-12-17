@@ -1,4 +1,4 @@
-//! Decadence Rune — Phone 3D Controller (100% pure Rune + Relic + Iroh WASM).
+//! Decadence — Phone 3D Controller (100% pure Rune + Relic + Iroh WASM).
 
 mod avatars;
 mod card_tex;
@@ -624,7 +624,7 @@ pub fn start() {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Decadence Rune // Phone", (390.0, 844.0), PhoneAppState::default, ui::view)
+        ..AppSpec::new("Decadence // Phone", (390.0, 844.0), PhoneAppState::default, ui::view)
     };
 
     let mut post = PostProcessConfig::default();

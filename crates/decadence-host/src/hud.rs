@@ -640,7 +640,7 @@ fn build_top_right_dock(s: &HostAppState, pal: Palette) -> El {
 
 fn build_bottom_ticker(s: &HostAppState, pal: Palette) -> El {
     let feed = if s.ticker_history.is_empty() {
-        "CCRU // DECADENCE_RUNE CONSOLE ONLINE".to_string()
+        "CCRU // DECADENCE CONSOLE ONLINE".to_string()
     } else {
         s.ticker_history.join("   ///   ")
     };
@@ -931,7 +931,7 @@ fn build_rules_modal(pal: Palette) -> El {
                         .w_full()
                         .center_y()
                         .child(
-                            text("AOE FIELD MANUAL // DECADENCE RUNE")
+                            text("AOE FIELD MANUAL // DECADENCE")
                                 .font(mono(15.0, 700.0))
                                 .color(pal.white_ink)
                                 .grow(1.0),

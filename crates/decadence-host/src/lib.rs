@@ -1,4 +1,4 @@
-//! Host 3D Ritual Console — 100% pure Rust Rune + Relic WASM application for Decadence Rune.
+//! Host 3D Ritual Console — 100% pure Rust Rune + Relic WASM application for Decadence.
 //!
 //! Renders the Matrix-green (`#00FF66`) Atlantean Cross & Subdecadence Infrared-crimson
 //! (`#FF2040`) CCRU Numogram table in Relic (`wgpu` + `glam`), renders the entire CRT HUD
@@ -86,7 +86,7 @@ impl Default for HostAppState {
             show_rules: false,
             copied_flash: 0.0,
             ticker_history: vec![
-                "CCRU // DECADENCE_RUNE CONSOLE INITIALIZED :: ATLANTEAN CROSS ONLINE".to_string(),
+                "CCRU // DECADENCE CONSOLE INITIALIZED :: ATLANTEAN CROSS ONLINE".to_string(),
                 "STATIONS [+9 NUNNIL IXOR] [+8 DOMU LOGUHN] [+7 HUMMPA TADDUM] [+6 SATTAR TRIXUS] [+5 METAKA METAKA]".to_string(),
             ],
             peer_to_player: HashMap::new(),
@@ -378,7 +378,7 @@ pub fn start() {
         poll: Some(on_poll),
         on_key: Some(on_key),
         ..AppSpec::new(
-            "DECADENCE RUNE // HOST CONSOLE",
+            "DECADENCE // HOST CONSOLE",
             (1440.0, 900.0),
             HostAppState::default,
             hud::view,

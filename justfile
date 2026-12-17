@@ -1,4 +1,4 @@
-# Decadence Rune — build, test, and run recipes
+# Decadence — build, test, and run recipes
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -45,7 +45,7 @@ build: build-host build-phone
 
 # Serve the static web/ directory with pre-compressed br/gzip support (default port: 8080)
 serve port="8080":
-    @echo "==> Serving Decadence Rune at http://127.0.0.1:{{port}}/"
+    @echo "==> Serving Decadence at http://127.0.0.1:{{port}}/"
     python3 web/serve.py {{port}}
 
 # Build everything and start the local server

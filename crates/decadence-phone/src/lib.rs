@@ -57,6 +57,7 @@ pub struct PhoneAppState {
     gyro_x: f32,
     gyro_y: f32,
     last_channel_send_sec: f32,
+    last_join_retry_sec: f32,
     launch_anim: f32,
     awaken_anim: f32,
     pub(crate) commit_flash: f32,
@@ -119,6 +120,7 @@ impl Default for PhoneAppState {
             gyro_x: 0.0,
             gyro_y: 0.0,
             last_channel_send_sec: -1.0,
+            last_join_retry_sec: 0.0,
             launch_anim: 0.0,
             awaken_anim: 0.0,
             commit_flash: 0.0,
@@ -507,14 +509,49 @@ impl PhoneAppState {
             self.commit_flash = (self.commit_flash - dt * 2.2).max(0.0);
         }
 
+        // If connected over Iroh but still waiting for Host Welcome (e.g. Host tab was briefly asleep),
+        // gently re-send Join every 2.5s so the handshake never stalls.
+        if self.onboarding && self.is_connected() && self.elapsed_sec - self.last_join_retry_sec >= 2.5 {
+            self.last_join_retry_sec = self.elapsed_sec;
+            let handle = {
+                let t = self.handle_edit.text.trim();
+                if t.is_empty() {
+                    format!(
+                        "ADEPT_{}",
+                        &self.my_player_id[self.my_player_id.len().saturating_sub(4)..].to_uppercase()
+                    )
+                } else {
+                    t.to_string()
+                }
+            };
+            self.send_msg(&ClientMsg::Join {
+                player_id: self.my_player_id.clone(),
+                name: handle,
+                avatar: self.selected_avatar,
+            });
+        }
+
         (self.swipe_progress - prev_prog).abs() > 0.004
             || (self.commit_flash - prev_flash).abs() > 0.01
     }
 }
 
 fn setup(s: &mut PhoneAppState, waker: Waker) {
+    let waker_interval = waker.clone();
     s.net.borrow_mut().waker = Some(waker);
     gyro_init();
+
+    // Keep polling Iroh incoming HostMsg::Welcome even if the Phone tab is briefly backgrounded.
+    if let Some(win) = web_sys::window() {
+        let cb = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+            waker_interval();
+        });
+        let _ = win.set_interval_with_callback_and_timeout_and_arguments_0(
+            cb.as_ref().unchecked_ref(),
+            250,
+        );
+        cb.forget();
+    }
 
     // Auto-reconnect if we already have a ticket and a saved handle from this session
     if !s.ticket.is_empty() && load_session_str(STORAGE_NAME).is_some_and(|n| !n.trim().is_empty()) {
@@ -564,10 +601,17 @@ pub fn start() {
     post.bloom.intensity = 0.42;
     post.bloom.threshold = 0.72;
     post.ssao.enabled = false;
+    post.fxaa = true;
 
     App::new(spec)
         .with_relic_config(
             RelicConfig::new()
+                // 1× MSAA + FXAA avoids 4× multisampled HDR/depth targets, MSAA resolve passes,
+                // and multisampled shader variants on mobile WebGPU for faster Frame-1 cold start.
+                .formats(TargetFormats {
+                    samples: 1,
+                    ..TargetFormats::default()
+                })
                 .post_processing(Some(post))
                 .on_tick(|s: &mut PhoneAppState, dt: f32| {
                     s.step_physics(dt);
@@ -576,9 +620,13 @@ pub fn start() {
                 .on_frame(move |s: &mut PhoneAppState, frame: &mut RelicFrame<'_>| {
                     let dev = frame.device();
                     // Avoid Relic 625eccc WebGPU RenderBundle StencilReadOnly validation mismatch
-                    let vp = frame.pool_mut().viewport_mut(dev, 0);
-                    vp.renderer_mut().set_render_bundles(false);
-                    vp.renderer_mut().set_depth_prepass(false);
+                    let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
+                    if renderer.render_bundles() {
+                        renderer.set_render_bundles(false);
+                    }
+                    if renderer.depth_prepass() {
+                        renderer.set_depth_prepass(false);
+                    }
 
                     let (px_w, px_h) = frame.slot_pixel_size(0).unwrap_or((390, 844));
                     let aspect = px_w as f32 / px_h.max(1) as f32;

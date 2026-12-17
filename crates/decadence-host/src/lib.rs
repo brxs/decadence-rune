@@ -305,14 +305,28 @@ fn browser_base_url() -> String {
 
 fn on_setup(s: &mut HostAppState, waker: Waker) {
     let slot = Rc::clone(&s.net_boot_rx);
+    let waker_boot = waker.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let res = match HostNet::start().await {
             Ok(host_net) => NetBootResult::Ready(host_net),
             Err(err) => NetBootResult::Failed(err),
         };
         *slot.borrow_mut() = Some(res);
-        waker();
+        waker_boot();
     });
+
+    // Keep draining Iroh incoming Join/Channel messages even when the Host tab is backgrounded
+    // (Chrome/Safari pause requestAnimationFrame in background tabs, but still run setInterval).
+    if let Some(win) = web_sys::window() {
+        let cb = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+            waker();
+        });
+        let _ = win.set_interval_with_callback_and_timeout_and_arguments_0(
+            cb.as_ref().unchecked_ref(),
+            250,
+        );
+        cb.forget();
+    }
 }
 
 fn on_poll(s: &mut HostAppState, _clock_secs: f64, _tx: &mut Tx) -> bool {
@@ -381,6 +395,12 @@ pub fn start() {
     App::new(spec)
         .with_relic_config(
             RelicConfig::new()
+                // 1× MSAA + FXAA avoids 4× multisampled HDR/depth targets, MSAA resolve passes,
+                // and multisampled shader variants on WebGPU for faster Frame-1 cold start.
+                .formats(TargetFormats {
+                    samples: 1,
+                    ..TargetFormats::default()
+                })
                 .post_processing(Some(post))
                 .on_tick(|s: &mut HostAppState, dt: f32| {
                     if s.copied_flash > 0.0 {
@@ -393,9 +413,13 @@ pub fn start() {
                 .on_frame(move |s: &mut HostAppState, frame: &mut RelicFrame<'_>| {
                     let dev = frame.device();
                     {
-                        let vp = frame.pool_mut().viewport_mut(dev, 0);
-                        vp.renderer_mut().set_render_bundles(false);
-                        vp.renderer_mut().set_depth_prepass(false);
+                        let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
+                        if renderer.render_bundles() {
+                            renderer.set_render_bundles(false);
+                        }
+                        if renderer.depth_prepass() {
+                            renderer.set_depth_prepass(false);
+                        }
                     }
 
                     if let Some([_x, _y, w, h]) = frame.slot_rect(0) {

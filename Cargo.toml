@@ -17,9 +17,9 @@ decadence-core = { path = "crates/decadence-core" }
 decadence-net = { path = "crates/decadence-net" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-relic = { git = "https://github.com/protocol-works/relic", rev = "625ecccdeaa8b95f33352b5746909c25b964a2e7" }
-relic-rune = { git = "https://github.com/protocol-works/relic", rev = "625ecccdeaa8b95f33352b5746909c25b964a2e7" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0ce273d0731e90bce1bf" }
+relic = { git = "https://github.com/protocol-works/relic", rev = "3dd29c8d0c487b1c5a9e46876edc078736b51a26" }
+relic-rune = { git = "https://github.com/protocol-works/relic", rev = "3dd29c8d0c487b1c5a9e46876edc078736b51a26" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0ce273d0731e90bce1bf", default-features = false, features = ["embedded-fonts"] }
 qrcode = { version = "0.14", default-features = false }
 wgpu = "~30.0.1"
 iroh = { version = "1.7", default-features = false }
@@ -33,3 +33,10 @@ naga = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0
 winit = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0ce273d0731e90bce1bf" }
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0ce273d0731e90bce1bf" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0ce273d0731e90bce1bf" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

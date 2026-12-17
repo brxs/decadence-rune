@@ -1,5 +1,6 @@
 //! Relic 3D scene composition for the Phone Controller (Onboarding Avatar Preview + Ritual Deck).
 
+use std::cell::OnceCell;
 use std::f32::consts::TAU;
 
 use decadence_core::deck::GameMode;
@@ -54,12 +55,15 @@ fn fs_main(in: VertOut) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Pre-baked procedural textures and static wireframes cached once at startup.
+/// Static wireframes/geometries cached once at startup, plus lazily-baked procedural card textures
+/// so Frame-1 onboarding skips rasterizing 4 unused 256×384 RGBA8 textures.
 pub struct CachedAssets {
-    pub card_green_idle: Texture2D,
-    pub card_green_active: Texture2D,
-    pub card_red_idle: Texture2D,
-    pub card_red_active: Texture2D,
+    card_green_idle: OnceCell<Texture2D>,
+    card_green_active: OnceCell<Texture2D>,
+    card_red_idle: OnceCell<Texture2D>,
+    card_red_active: OnceCell<Texture2D>,
+    pub geom_altar_disc: Geometry,
+    pub geom_card: Geometry,
     pub polar_grid_segments: Vec<[Vec3; 2]>,
     pub polar_tick_segments: Vec<[Vec3; 2]>,
     pub card_box_edges: Vec<[Vec3; 2]>,
@@ -74,14 +78,37 @@ impl CachedAssets {
     pub fn new() -> Self {
         let (polar_grid_segments, polar_tick_segments) = build_polar_altar_segments();
         Self {
-            card_green_idle: build_card_texture(CardPalette::DECADENCE, false, None),
-            card_green_active: build_card_texture(CardPalette::DECADENCE, true, None),
-            card_red_idle: build_card_texture(CardPalette::SUBDECADENCE, false, None),
-            card_red_active: build_card_texture(CardPalette::SUBDECADENCE, true, None),
+            card_green_idle: OnceCell::new(),
+            card_green_active: OnceCell::new(),
+            card_red_idle: OnceCell::new(),
+            card_red_active: OnceCell::new(),
+            geom_altar_disc: Geometry::from(CylinderGeometry::new(3.65, 3.65, 0.04, 64)),
+            geom_card: Geometry::from(BoxGeometry::new(CARD_W, CARD_H, CARD_D)),
             polar_grid_segments,
             polar_tick_segments,
             card_box_edges: box_edges(CARD_W + 0.008, CARD_H + 0.006, CARD_D + 0.008),
             card_aura_edges: box_edges(CARD_W + 0.11, CARD_H + 0.02, CARD_D + 0.11),
+        }
+    }
+
+    pub fn card_texture(&self, subdecadence: bool, active: bool) -> Texture2D {
+        match (subdecadence, active) {
+            (false, false) => self
+                .card_green_idle
+                .get_or_init(|| build_card_texture(CardPalette::DECADENCE, false, None))
+                .clone(),
+            (false, true) => self
+                .card_green_active
+                .get_or_init(|| build_card_texture(CardPalette::DECADENCE, true, None))
+                .clone(),
+            (true, false) => self
+                .card_red_idle
+                .get_or_init(|| build_card_texture(CardPalette::SUBDECADENCE, false, None))
+                .clone(),
+            (true, true) => self
+                .card_red_active
+                .get_or_init(|| build_card_texture(CardPalette::SUBDECADENCE, true, None))
+                .clone(),
         }
     }
 }
@@ -232,7 +259,7 @@ pub fn build_phone_scene(assets: &CachedAssets, p: &SceneParams) -> (Scene, Came
     scene.add_mesh_to(
         altar_group,
         Mesh::new(
-            CylinderGeometry::new(3.65, 3.65, 0.04, 64),
+            assets.geom_altar_disc.clone(),
             StandardMaterial::dielectric_hex(slab_hex, 0.88),
         )
         .with_xyz(0.0, -0.04, 0.0),
@@ -297,18 +324,8 @@ pub fn build_phone_scene(assets: &CachedAssets, p: &SceneParams) -> (Scene, Came
     }
 
     // === RITUAL DECK MODE ===
-    let card_tex_idle = scene.add_texture(if sub {
-        assets.card_red_idle.clone()
-    } else {
-        assets.card_green_idle.clone()
-    });
-    let card_tex_active = scene.add_texture(if sub {
-        assets.card_red_active.clone()
-    } else {
-        assets.card_green_active.clone()
-    });
-
-    let card_geom = BoxGeometry::new(CARD_W, CARD_H, CARD_D);
+    let card_tex_idle = scene.add_texture(assets.card_texture(sub, false));
+    let card_geom = &assets.geom_card;
 
     let stack_count = (p.deck_remaining as usize).clamp(4, 14);
     let base_y = -0.96_f32;
@@ -393,6 +410,7 @@ pub fn build_phone_scene(assets: &CachedAssets, p: &SceneParams) -> (Scene, Came
 
         let shader_awaken = if p.launch_anim > 0.001 { 1.0 } else { aw };
         if shader_awaken > 0.01 {
+            let card_tex_active = scene.add_texture(assets.card_texture(sub, true));
             let shader = ShaderMaterial::from_fragment(CARD_SHADER_WGSL)
                 .with_texture(0, card_tex_active)
                 .with_uniform_color_hex(0, primary_hex, 1.0)

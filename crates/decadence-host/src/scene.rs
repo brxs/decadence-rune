@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -108,8 +109,9 @@ pub struct HostScene {
     cam_dist: f32,
     /// Cached procedural card textures (preserving Texture2D content_id for GPU caching).
     card_textures: HashMap<(Card, bool), Texture2D>,
-    card_back_decadence: Texture2D,
-    card_back_subdecadence: Texture2D,
+    /// Lazily built card-back textures (deferred off Frame-1 startup until channeling occurs).
+    card_back_decadence: OnceCell<Texture2D>,
+    card_back_subdecadence: OnceCell<Texture2D>,
     /// Active flying cards.
     flying_cards: Vec<FlyingCard>,
     /// Ambient particle seeds.
@@ -119,6 +121,7 @@ pub struct HostScene {
     geom_table_rim: Geometry,
     geom_table_glow: Geometry,
     polar_grid_segs: Vec<[Vec3; 2]>,
+    polar_tick_segs: Vec<[Vec3; 2]>,
     cross_arms: [(Geometry, Vec3); 4],
     cross_tbars: [(Geometry, Vec3, [Vec3; 2]); 4],
     cross_rails: Vec<[Vec3; 2]>,
@@ -160,6 +163,23 @@ impl HostScene {
             polar_grid_segs.push([
                 center + Vec3::new(a.cos() * inner, 0.0, a.sin() * inner),
                 center + Vec3::new(a.cos() * 5.15, 0.0, a.sin() * 5.15),
+            ]);
+        }
+
+        let tick_center = Vec3::new(0.0, 0.014, 0.45);
+        let mut polar_tick_segs = Vec::with_capacity(72);
+        for i in 0..72 {
+            let a = (i as f32 / 72.0) * TAU;
+            let inner = if i % 6 == 0 {
+                4.55
+            } else if i % 2 == 0 {
+                4.82
+            } else {
+                4.96
+            };
+            polar_tick_segs.push([
+                tick_center + Vec3::new(a.cos() * inner, 0.0, a.sin() * inner),
+                tick_center + Vec3::new(a.cos() * 5.14, 0.0, a.sin() * 5.14),
             ]);
         }
 
@@ -219,14 +239,15 @@ impl HostScene {
             cam_pitch: 0.68,
             cam_dist: 13.8,
             card_textures: HashMap::new(),
-            card_back_decadence: build_card_back_texture(false),
-            card_back_subdecadence: build_card_back_texture(true),
+            card_back_decadence: OnceCell::new(),
+            card_back_subdecadence: OnceCell::new(),
             flying_cards: Vec::new(),
             particle_seeds,
             geom_table_slab: Geometry::from(CylinderGeometry::new(5.35, 5.5, 0.28, 48)),
             geom_table_rim: Geometry::from(TorusGeometry::new(5.38, 0.09, 8, 56)),
             geom_table_glow: Geometry::from(TorusGeometry::new(5.26, 0.018, 6, 56)),
             polar_grid_segs,
+            polar_tick_segs,
             cross_arms,
             cross_tbars,
             cross_rails,
@@ -308,6 +329,18 @@ impl HostScene {
             .entry((card, subdecadence))
             .or_insert_with(|| build_card_texture(card, subdecadence))
             .clone()
+    }
+
+    fn get_card_back_texture(&self, subdecadence: bool) -> Texture2D {
+        if subdecadence {
+            self.card_back_subdecadence
+                .get_or_init(|| build_card_back_texture(true))
+                .clone()
+        } else {
+            self.card_back_decadence
+                .get_or_init(|| build_card_back_texture(false))
+                .clone()
+        }
     }
 
     pub fn update_and_build(
@@ -459,18 +492,8 @@ impl HostScene {
         // Precomputed 360-degree polar coordinate radar grid on table surface (brighter & crisper)
         scene.add_lines(LineSegments::from_hex(&self.polar_grid_segs, accent_hex, 0.34));
 
-        // Additional outer radar tick ring (72 ticks)
-        let center = Vec3::new(0.0, 0.014, 0.45);
-        let mut ticks = Vec::with_capacity(72);
-        for i in 0..72 {
-            let a = (i as f32 / 72.0) * TAU;
-            let inner = if i % 6 == 0 { 4.55 } else if i % 2 == 0 { 4.82 } else { 4.96 };
-            ticks.push([
-                center + Vec3::new(a.cos() * inner, 0.0, a.sin() * inner),
-                center + Vec3::new(a.cos() * 5.14, 0.0, a.sin() * 5.14),
-            ]);
-        }
-        scene.add_lines(LineSegments::from_hex(&ticks, accent_hex, 0.55));
+        // Precomputed outer radar tick ring (72 ticks)
+        scene.add_lines(LineSegments::from_hex(&self.polar_tick_segs, accent_hex, 0.55));
 
         // Subtle outer void floor grid beneath the console
         scene.add_lines(
@@ -811,11 +834,7 @@ impl HostScene {
     return vec4<f32>(c.rgb * boost * scan, alpha);
 }
 "#;
-        let back_tex = if is_sub {
-            self.card_back_subdecadence.clone()
-        } else {
-            self.card_back_decadence.clone()
-        };
+        let back_tex = self.get_card_back_texture(is_sub);
         let back_id = scene.add_texture(back_tex);
         let card_pos = target_base
             + Vec3::new(

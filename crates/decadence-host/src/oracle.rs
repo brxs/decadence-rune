@@ -6,58 +6,32 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(inline_js = r#"
 let worker = null;
 let audioCtx = null;
+let busInput = null;
+let analyser = null;
+let analyserBuf = null;
 let activeSources = [];
 let activeUtteranceId = -1;
 let nextAudioStartTime = 0;
 let oracleState = "DORMANT";
 let ttsPct = 0;
-let ttsLabel = "KOKORO-82M // STANDBY";
+let ttsLabel = "KOKORO-Q8 // STANDBY";
 let llmPct = 0;
-let llmLabel = "GEMMA3-270M // STANDBY";
+let llmLabel = "CCRU ARCHIVE // LIGHT MODE";
 let progressSeq = 0;
 let subtitleText = "";
 let subtitleSeq = 0;
 
-function stopSpeechAndAudio() {
-  for (const s of activeSources) {
-    try { s.stop(); } catch {}
+function ensureAudioBus() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return false;
+    audioCtx = new Ctx();
   }
-  activeSources = [];
-  nextAudioStartTime = 0;
-}
+  if (!busInput) {
+    // Reusable archival broadcast chain (allocated ONCE — prevents DelayNode feedback leaks!)
+    busInput = audioCtx.createGain();
+    busInput.gain.value = 1.0;
 
-async function playPcmChunk(utteranceId, samples, sampleRate) {
-  if (!samples || !samples.length) return;
-  try {
-    if (!audioCtx) {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      audioCtx = new Ctx();
-    }
-    if (audioCtx.state === "suspended") {
-      await audioCtx.resume();
-    }
-
-    // If a new utterance started, cancel previous scheduled chunks cleanly
-    if (utteranceId !== activeUtteranceId) {
-      stopSpeechAndAudio();
-      activeUtteranceId = utteranceId;
-    }
-
-    let peak = 0;
-    for (let i = 0; i < samples.length; i += 16) {
-      const v = Math.abs(samples[i]);
-      if (v > peak) peak = v;
-    }
-    if (!isFinite(peak) || peak < 1e-4) return;
-
-    const buf = audioCtx.createBuffer(1, samples.length, sampleRate || 24000);
-    buf.getChannelData(0).set(samples);
-
-    const src = audioCtx.createBufferSource();
-    src.buffer = buf;
-
-    // Subtle archival broadcast chain: gentle highpass + warm presence + faint hall echo
     const hp = audioCtx.createBiquadFilter();
     hp.type = "highpass";
     hp.frequency.value = 110;
@@ -75,24 +49,70 @@ async function playPcmChunk(utteranceId, samples, sampleRate) {
     const wet = audioCtx.createGain();
     wet.gain.value = 0.14;
 
-    src.connect(hp);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.72;
+    analyserBuf = new Uint8Array(analyser.fftSize);
+
+    busInput.connect(hp);
     hp.connect(dry);
-    dry.connect(audioCtx.destination);
+    dry.connect(analyser);
 
     hp.connect(delay);
     delay.connect(lp);
     lp.connect(wet);
-    wet.connect(audioCtx.destination);
+    wet.connect(analyser);
     lp.connect(fb);
     fb.connect(delay);
 
-    // Gapless scheduling across streamed clauses
+    analyser.connect(audioCtx.destination);
+  }
+  return true;
+}
+
+function stopSpeechAndAudio() {
+  for (const s of activeSources) {
+    try { s.stop(); } catch {}
+    try { s.disconnect(); } catch {}
+  }
+  activeSources = [];
+  nextAudioStartTime = 0;
+}
+
+async function playPcmChunk(utteranceId, samples, sampleRate) {
+  if (!samples || !samples.length) return;
+  try {
+    if (!ensureAudioBus()) return;
+    if (audioCtx.state === "suspended") {
+      await audioCtx.resume();
+    }
+
+    if (utteranceId !== activeUtteranceId) {
+      stopSpeechAndAudio();
+      activeUtteranceId = utteranceId;
+    }
+
+    let peak = 0;
+    for (let i = 0; i < samples.length; i += 16) {
+      const v = Math.abs(samples[i]);
+      if (v > peak) peak = v;
+    }
+    if (!isFinite(peak) || peak < 1e-4) return;
+
+    const buf = audioCtx.createBuffer(1, samples.length, sampleRate || 24000);
+    buf.getChannelData(0).set(samples);
+
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(busInput);
+
     const now = audioCtx.currentTime;
     const startAt = Math.max(now + 0.02, nextAudioStartTime);
     nextAudioStartTime = startAt + buf.duration;
 
     activeSources.push(src);
     src.onended = () => {
+      try { src.disconnect(); } catch {}
       activeSources = activeSources.filter((s) => s !== src);
     };
     src.start(startAt);
@@ -101,7 +121,7 @@ async function playPcmChunk(utteranceId, samples, sampleRate) {
   }
 }
 
-export function oracle_set_enabled(enabled) {
+export function oracle_set_enabled(enabled, useLlm) {
   if (!enabled) {
     stopSpeechAndAudio();
     if (worker) {
@@ -110,9 +130,9 @@ export function oracle_set_enabled(enabled) {
     }
     oracleState = "DORMANT";
     ttsPct = 0;
-    ttsLabel = "KOKORO-82M // STANDBY";
+    ttsLabel = "KOKORO-Q8 // STANDBY";
     llmPct = 0;
-    llmLabel = "QWEN3.5-0.8B // STANDBY";
+    llmLabel = useLlm ? "GEMMA3-270M // STANDBY" : "CCRU ARCHIVE // LIGHT MODE";
     progressSeq++;
     subtitleText = "";
     subtitleSeq++;
@@ -120,11 +140,8 @@ export function oracle_set_enabled(enabled) {
   }
 
   try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) {
-      if (!audioCtx) audioCtx = new Ctx();
+    if (ensureAudioBus()) {
       if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-      // Play 1-sample silent buffer inside user gesture to guarantee AudioContext unlock
       const unlock = audioCtx.createBuffer(1, 1, 22050);
       const uSrc = audioCtx.createBufferSource();
       uSrc.buffer = unlock;
@@ -136,9 +153,9 @@ export function oracle_set_enabled(enabled) {
   if (!worker) {
     oracleState = "SUMMONING";
     ttsPct = 1;
-    ttsLabel = "KOKORO-82M // BOOTING";
+    ttsLabel = "KOKORO-Q8 // BOOTING";
     llmPct = 0;
-    llmLabel = "QWEN3.5-0.8B // QUEUED";
+    llmLabel = useLlm ? "GEMMA3-270M // QUEUED" : "CCRU ARCHIVE // LIGHT MODE";
     progressSeq++;
     try {
       worker = new Worker("./oracle-worker.js", { type: "module" });
@@ -164,15 +181,24 @@ export function oracle_set_enabled(enabled) {
       worker.onerror = (err) => {
         console.warn("[oracle] worker error:", err);
         oracleState = "TEXT_ONLY";
-        ttsLabel = "KOKORO-82M // ERROR";
+        ttsLabel = "KOKORO-Q8 // ERROR";
         llmLabel = "CCRU ARCHIVE // READY";
         progressSeq++;
       };
-      worker.postMessage({ type: "init" });
+      worker.postMessage({ type: "init", use_llm: Boolean(useLlm) });
     } catch {
       oracleState = "TEXT_ONLY";
       progressSeq++;
     }
+  }
+}
+
+export function oracle_set_llm_enabled(enabled) {
+  if (worker) {
+    worker.postMessage({ type: "set_llm", enabled: Boolean(enabled) });
+  } else {
+    llmLabel = enabled ? "GEMMA3-270M // STANDBY" : "CCRU ARCHIVE // LIGHT MODE";
+    progressSeq++;
   }
 }
 
@@ -190,6 +216,19 @@ export function oracle_narrate(prompt, fallbackText, mode) {
   });
 }
 
+export function oracle_audio_level() {
+  if (!analyser || !analyserBuf || activeSources.length === 0) return 0.0;
+  analyser.getByteTimeDomainData(analyserBuf);
+  let sumSq = 0;
+  for (let i = 0; i < analyserBuf.length; i++) {
+    const v = (analyserBuf[i] - 128) / 128;
+    sumSq += v * v;
+  }
+  const rms = Math.sqrt(sumSq / analyserBuf.length);
+  return Math.min(1.0, rms * 3.8);
+}
+
+export function oracle_is_speaking() { return activeSources.length > 0; }
 export function oracle_state() { return oracleState; }
 export function oracle_tts_pct() { return ttsPct >>> 0; }
 export function oracle_tts_label() { return ttsLabel; }
@@ -200,8 +239,11 @@ export function oracle_subtitle() { return subtitleText; }
 export function oracle_subtitle_seq() { return subtitleSeq >>> 0; }
 "#)]
 extern "C" {
-    fn oracle_set_enabled(enabled: bool);
+    fn oracle_set_enabled(enabled: bool, use_llm: bool);
+    fn oracle_set_llm_enabled(enabled: bool);
     fn oracle_narrate(prompt: &str, fallback_text: &str, mode: &str);
+    fn oracle_audio_level() -> f32;
+    fn oracle_is_speaking() -> bool;
     fn oracle_state() -> String;
     fn oracle_tts_pct() -> u32;
     fn oracle_tts_label() -> String;
@@ -258,9 +300,13 @@ fn station_ccru_lore(station: StationId) -> &'static str {
     }
 }
 
-/// Host-only Local Voice Oracle controller (lazy Web Worker + Rune progress & subtitle state).
+/// Host-only Local Voice Oracle controller (lazy Web Worker + Rune progress, orb, & subtitle state).
 pub struct OracleClient {
     enabled: bool,
+    /// Whether the bottom-left configuration drawer is expanded (collapsing NEVER stops the oracle).
+    panel_open: bool,
+    /// Opt-in local LLM narration (default `false`: uses lightweight Kokoro-Q8 + CCRU archive scripts).
+    llm_enabled: bool,
     state: String,
     tts_pct: u8,
     tts_label: String,
@@ -270,21 +316,32 @@ pub struct OracleClient {
     subtitle: String,
     last_seq: u32,
     subtitle_ttl: f32,
+    /// Smoothed live audio RMS amplitude (`0.0..=1.0`) driving the bottom-left speaking orb.
+    audio_level: f32,
+    speaking: bool,
+    orb_phase: f32,
+    orb_redraw_accum: f32,
 }
 
 impl Default for OracleClient {
     fn default() -> Self {
         Self {
             enabled: false,
+            panel_open: false,
+            llm_enabled: false,
             state: "DORMANT".to_string(),
             tts_pct: 0,
-            tts_label: "KOKORO-82M // STANDBY".to_string(),
+            tts_label: "KOKORO-Q8 // STANDBY".to_string(),
             llm_pct: 0,
-            llm_label: "QWEN3.5-0.8B // STANDBY".to_string(),
+            llm_label: "CCRU ARCHIVE // LIGHT MODE".to_string(),
             last_progress_seq: 0,
             subtitle: String::new(),
             last_seq: 0,
             subtitle_ttl: 0.0,
+            audio_level: 0.0,
+            speaking: false,
+            orb_phase: 0.0,
+            orb_redraw_accum: 0.0,
         }
     }
 }
@@ -292,7 +349,7 @@ impl Default for OracleClient {
 impl OracleClient {
     pub fn toggle(&mut self) {
         self.enabled = !self.enabled;
-        oracle_set_enabled(self.enabled);
+        oracle_set_enabled(self.enabled, self.llm_enabled);
         if self.enabled {
             self.sync_progress();
             let greeting = "AOE Hall of Records online. Decimal circuits hot across the drowned Atlantean Cross—channel the first omen before Lemurian static bleeds through.";
@@ -306,12 +363,54 @@ impl OracleClient {
         } else {
             self.state = "DORMANT".to_string();
             self.tts_pct = 0;
-            self.tts_label = "KOKORO-82M // STANDBY".to_string();
+            self.tts_label = "KOKORO-Q8 // STANDBY".to_string();
             self.llm_pct = 0;
-            self.llm_label = "QWEN3.5-0.8B // STANDBY".to_string();
+            self.llm_label = if self.llm_enabled {
+                "GEMMA3-270M // STANDBY".to_string()
+            } else {
+                "CCRU ARCHIVE // LIGHT MODE".to_string()
+            };
             self.subtitle.clear();
             self.subtitle_ttl = 0.0;
+            self.audio_level = 0.0;
+            self.speaking = false;
         }
+    }
+
+    pub fn toggle_panel(&mut self) {
+        self.panel_open = !self.panel_open;
+    }
+
+    pub fn is_panel_open(&self) -> bool {
+        self.panel_open
+    }
+
+    pub fn toggle_llm(&mut self) {
+        self.llm_enabled = !self.llm_enabled;
+        oracle_set_llm_enabled(self.llm_enabled);
+        if !self.enabled {
+            self.llm_label = if self.llm_enabled {
+                "GEMMA3-270M // STANDBY".to_string()
+            } else {
+                "CCRU ARCHIVE // LIGHT MODE".to_string()
+            };
+        }
+    }
+
+    pub fn is_llm_enabled(&self) -> bool {
+        self.llm_enabled
+    }
+
+    pub fn audio_level(&self) -> f32 {
+        self.audio_level
+    }
+
+    pub fn is_speaking(&self) -> bool {
+        self.speaking
+    }
+
+    pub fn orb_phase(&self) -> f32 {
+        self.orb_phase
     }
 
     fn sync_progress(&mut self) {
@@ -363,7 +462,7 @@ impl OracleClient {
         }
     }
 
-    /// Poll worker status & subtitle updates, and tick subtitle fade timer.
+    /// Poll worker status, live audio amplitude for the speaking orb, & subtitle fade timer.
     pub fn tick(&mut self, dt: f32) -> bool {
         let mut changed = false;
         if self.subtitle_ttl > 0.0 {
@@ -387,6 +486,47 @@ impl OracleClient {
             self.subtitle = oracle_subtitle();
             self.subtitle_ttl = if self.subtitle.is_empty() { 0.0 } else { 12.0 };
             changed = true;
+        }
+        if dt > 0.0 {
+            let speaking = oracle_is_speaking();
+            let target_level = if speaking {
+                oracle_audio_level().clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let smoothing = if target_level > self.audio_level {
+                (dt * 18.0).min(1.0)
+            } else {
+                (dt * 8.0).min(1.0)
+            };
+            self.audio_level += (target_level - self.audio_level) * smoothing;
+            if self.audio_level < 0.005 && !speaking {
+                self.audio_level = 0.0;
+            }
+            if speaking != self.speaking {
+                self.speaking = speaking;
+                changed = true;
+            }
+            let speed = if speaking {
+                5.5 + self.audio_level * 6.0
+            } else if self.state == "SUMMONING" {
+                3.8
+            } else {
+                1.4
+            };
+            self.orb_phase = (self.orb_phase + dt * speed) % std::f32::consts::TAU;
+
+            // Throttle UI redraws for the orb: ~30 Hz while speaking/summoning, ~12 Hz idle breathing
+            self.orb_redraw_accum += dt;
+            let interval = if speaking || self.audio_level > 0.01 || self.state == "SUMMONING" {
+                1.0 / 30.0
+            } else {
+                1.0 / 12.0
+            };
+            if self.orb_redraw_accum >= interval {
+                self.orb_redraw_accum = 0.0;
+                changed = true;
+            }
         }
         changed
     }

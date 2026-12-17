@@ -1,20 +1,160 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <link rel="icon" href="data:," />
 <title>DECADENCE RUNE // CCRU RITUAL CONSOLE</title>
-<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#030604;color:#00ff66;font-family:monospace;}</style>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    background: #030604;
+    color: #00ff66;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  #boot-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    background: #030604;
+    color: #00ff66;
+    letter-spacing: 0.14em;
+    pointer-events: none;
+    transition: opacity 140ms ease-out;
+  }
+  #boot-screen::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 255, 102, 0.04) 0px,
+      rgba(0, 255, 102, 0.04) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    pointer-events: none;
+  }
+  #boot-screen.fade-out {
+    opacity: 0;
+  }
+  #boot-screen.error {
+    color: #ff5566;
+    pointer-events: auto;
+  }
+  .boot-title {
+    font-size: clamp(14px, 2.4vw, 20px);
+    font-weight: 700;
+    text-shadow: 0 0 10px rgba(0, 255, 102, 0.55);
+  }
+  #boot-screen.error .boot-title {
+    text-shadow: 0 0 10px rgba(255, 85, 102, 0.55);
+  }
+  .boot-status {
+    font-size: 12px;
+    opacity: 0.85;
+  }
+  .boot-cursor {
+    display: inline-block;
+    width: 0.6em;
+    height: 1em;
+    vertical-align: -0.15em;
+    margin-left: 4px;
+    background: currentColor;
+    animation: boot-blink 0.9s steps(1) infinite;
+  }
+  @keyframes boot-blink {
+    50% { opacity: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="boot-screen" role="status" aria-live="polite">
+  <div class="boot-title">DECADENCE RUNE // CCRU RITUAL CONSOLE</div>
+  <div class="boot-status"><span id="boot-msg">INITIALIZING WASM + WEBGPU</span><span class="boot-cursor" aria-hidden="true"></span></div>
+</div>
 <script type="module">
-const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
-if (!adapter) {
-  document.body.textContent = "WebGPU required (Chrome / Edge / Safari).";
+const t0 = performance.now();
+const bootScreen = document.getElementById("boot-screen");
+const bootMsg = document.getElementById("boot-msg");
+
+function showError(message) {
+  if (!bootScreen) {
+    document.body.textContent = message;
+    return;
+  }
+  bootScreen.classList.add("error");
+  if (bootMsg) bootMsg.textContent = message;
+  const cursor = bootScreen.querySelector(".boot-cursor");
+  if (cursor) cursor.remove();
+}
+
+let dismissed = false;
+function dismissBoot() {
+  if (dismissed || !bootScreen) return;
+  dismissed = true;
+  observer.disconnect();
+  console.info(`[BOOT] canvas ready in ${Math.round(performance.now() - t0)}ms`);
+  requestAnimationFrame(() => {
+    bootScreen.classList.add("fade-out");
+    setTimeout(() => bootScreen.remove(), 160);
+  });
+}
+
+const observer = new MutationObserver(() => {
+  if (document.querySelector("canvas")) {
+    dismissBoot();
+  }
+});
+
+if (!navigator.gpu) {
+  showError("WebGPU required (Chrome / Edge / Safari).");
 } else {
-  const mod = location.hash.startsWith("#join=")
-    ? "./pkg/phone/decadence_phone.js"
-    : "./pkg/host/decadence_host.js";
-  const { default: init } = await import(mod);
-  await init();
+  const isPhone = location.hash.startsWith("#join=");
+  const base = isPhone
+    ? "./pkg/phone/decadence_phone"
+    : "./pkg/host/decadence_host";
+  const jsUrl = `${base}.js`;
+  const wasmUrl = `${base}_bg.wasm`;
+
+  if (bootMsg) {
+    bootMsg.textContent = isPhone
+      ? "LINKING PHONE TERMINAL"
+      : "LOADING RITUAL CONSOLE";
+  }
+
+  // Kick off JS module import and WASM fetch in parallel immediately.
+  const wasmPromise = fetch(wasmUrl);
+  wasmPromise.catch(() => {});
+  const modPromise = import(jsUrl);
+
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  try {
+    const { default: init } = await modPromise;
+    await init({ module_or_path: wasmPromise });
+    console.info(`[BOOT] js+wasm ready in ${Math.round(performance.now() - t0)}ms`);
+    if (document.querySelector("canvas")) {
+      dismissBoot();
+    }
+  } catch (err) {
+    observer.disconnect();
+    console.error("[BOOT] initialization failed:", err);
+    showError("WebGPU initialization failed. Check console for details.");
+  }
 }
 </script>
+</body>
 </html>

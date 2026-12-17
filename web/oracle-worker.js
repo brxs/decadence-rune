@@ -1,15 +1,20 @@
 // Dedicated Module Web Worker for Decadence Rune Local Voice Oracle.
 // Loaded lazily ONLY when the Host user clicks [SUMMON THE ORACLE] (or presses V).
-// Features:
-// 1. Shader pre-warming during init so the first card play has zero compile lag.
-// 2. Clause-level streaming: TextStreamer flushes clauses directly to Kokoro-82M
-//    and transfers gapless audio_chunk buffers while the LLM is still generating.
+//
+// Resource-light architecture:
+// 1. Defaults to LIGHT MODE (Kokoro-82M q8/q4 WASM + curated CCRU archive scripts):
+//    - ~70-85% less memory than fp32 WebGPU + avoids GPU contention with the Relic 3D scene.
+//    - Skips downloading/running the ~250-400 MB local LLM unless explicitly toggled ON.
+// 2. Optional LOCAL LLM mode can be toggled on/off live from the collapsible Oracle config panel.
+// 3. Clause-level streaming & throttled subtitle updates keep main-thread overhead minimal.
 
 let transformers = null;
 let kokoroTts = null;
 let llmPipe = null;
 let ttsReady = false;
 let llmReady = false;
+let llmEnabled = false;
+let llmLoading = false;
 let loadingStarted = false;
 let busy = false;
 let pendingNarrate = null;
@@ -18,7 +23,7 @@ let currentUtteranceId = 0;
 let ttsPct = 0;
 let llmPct = 0;
 let ttsLabel = "KOKORO-82M // STANDBY";
-let llmLabel = "LOCAL LLM // STANDBY";
+let llmLabel = "CCRU ARCHIVE // LIGHT MODE";
 let oracleState = "SUMMONING";
 
 function postProgress() {
@@ -86,32 +91,36 @@ async function loadKokoroTts() {
   }
   if (!KokoroTTS) return false;
 
+  // Prefer quantized WASM (q8 ~92 MB, q4 ~45 MB) over fp32 WebGPU (~330 MB) so TTS
+  // uses a fraction of the memory and never contends with Relic's 3D WebGPU render loop.
   const configs = [
-    { dtype: "fp32", device: "webgpu" },
-    { dtype: "q8", device: "wasm" },
-    { dtype: "q4", device: "wasm" },
+    { dtype: "q8", device: "wasm", tag: "KOKORO-Q8" },
+    { dtype: "q4", device: "wasm", tag: "KOKORO-Q4" },
+    { dtype: "fp32", device: "webgpu", tag: "KOKORO-GPU" },
   ];
   for (const cfg of configs) {
     const tracker = makeByteProgressTracker((p) => {
       if (p > ttsPct) {
         ttsPct = p;
-        ttsLabel = `KOKORO-82M // ${String(p).padStart(2, "0")}%`;
+        ttsLabel = `${cfg.tag} // ${String(p).padStart(2, "0")}%`;
         postProgress();
       }
     });
     try {
       kokoroTts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-        ...cfg,
+        dtype: cfg.dtype,
+        device: cfg.device,
         progress_callback: tracker,
       });
-      // Pre-warm Kokoro WebGPU/WASM shaders during loading bar (zero lag on first card!)
       ttsPct = 97;
-      ttsLabel = "KOKORO-82M // WARMING";
+      ttsLabel = `${cfg.tag} // WARMING`;
       postProgress();
       try {
         await kokoroTts.generate("Ready.", { voice: "bm_george", speed: 1.0 });
       } catch (_) {}
       ttsReady = true;
+      ttsPct = 100;
+      ttsLabel = `${cfg.tag} // ONLINE`;
       return true;
     } catch (err) {
       console.warn("[oracle-worker] Kokoro load failed:", cfg, err?.message || err);
@@ -121,6 +130,7 @@ async function loadKokoroTts() {
 }
 
 async function importTransformers() {
+  if (transformers) return transformers;
   const urls = [
     "https://cdn.jsdelivr.net/npm/@huggingface/transformers@latest/+esm",
     "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/+esm",
@@ -132,6 +142,7 @@ async function importTransformers() {
       if (mod && mod.pipeline && mod.env) {
         mod.env.useBrowserCache = true;
         mod.env.allowLocalModels = false;
+        transformers = mod;
         return mod;
       }
     } catch (err) {
@@ -141,47 +152,24 @@ async function importTransformers() {
   return null;
 }
 
-async function initModels() {
-  if (loadingStarted) return;
-  loadingStarted = true;
-  oracleState = "SUMMONING";
-  ttsPct = 2;
-  ttsLabel = "KOKORO-82M // FETCHING";
-  llmPct = 0;
-  llmLabel = "GEMMA3-270M // QUEUED";
-  postProgress();
-
-  // 1. Load & pre-warm Kokoro-82M FIRST so neural voice comes online fast
-  const okTts = await loadKokoroTts();
-  if (okTts) {
-    ttsPct = 100;
-    ttsLabel = "KOKORO-82M // ONLINE";
-    oracleState = "NEURAL";
-    postProgress();
-    // Speak any pending greeting/event now that Kokoro neural voice is online!
-    if (pendingNarrate) {
-      drainQueue();
-    }
-  } else {
-    ttsPct = 100;
-    ttsLabel = "KOKORO-82M // UNAVAILABLE";
-    oracleState = "TEXT_ONLY";
-    postProgress();
-  }
+async function loadLocalLlm() {
+  if (llmReady || llmLoading || !llmEnabled) return;
+  llmLoading = true;
   llmPct = 1;
   llmLabel = "GEMMA3-270M // FETCHING";
   postProgress();
 
-  // 2. Load & pre-warm fast dense local LLM
-  transformers = await importTransformers();
-  if (transformers) {
+  try {
+    const tf = await importTransformers();
+    if (!tf || !llmEnabled) return;
+
     const llmCandidates = [
       { id: "onnx-community/gemma-3-270m-it-ONNX", tag: "GEMMA3-270M", opts: { dtype: "q4f16", device: "webgpu" } },
-      { id: "onnx-community/Qwen3-0.6B-ONNX", tag: "QWEN3-0.6B", opts: { dtype: "q4", device: "webgpu" } },
       { id: "onnx-community/gemma-3-270m-it-ONNX", tag: "GEMMA3-270M", opts: { dtype: "q4", device: "wasm" } },
       { id: "onnx-community/SmolLM2-360M-Instruct", tag: "SMOLLM2-360M", opts: { dtype: "q4", device: "wasm" } },
     ];
     for (const cand of llmCandidates) {
+      if (!llmEnabled) return;
       llmPct = 1;
       llmLabel = `${cand.tag} // LOADING`;
       postProgress();
@@ -193,20 +181,24 @@ async function initModels() {
         }
       });
       try {
-        llmPipe = await transformers.pipeline("text-generation", cand.id, {
+        const pipe = await tf.pipeline("text-generation", cand.id, {
           ...cand.opts,
           progress_callback: tracker,
         });
-        // Pre-warm LLM WebGPU compute shaders with a 1-token dummy pass
+        if (!llmEnabled) {
+          try { await pipe.dispose?.(); } catch (_) {}
+          return;
+        }
         llmPct = 97;
         llmLabel = `${cand.tag} // WARMING`;
         postProgress();
         try {
-          await llmPipe([{ role: "user", content: "Ok" }], {
+          await pipe([{ role: "user", content: "Ok" }], {
             max_new_tokens: 1,
             do_sample: false,
           });
         } catch (_) {}
+        llmPipe = pipe;
         llmReady = true;
         llmPct = 100;
         llmLabel = `${cand.tag} // ONLINE`;
@@ -215,22 +207,75 @@ async function initModels() {
         console.warn("[oracle-worker] LLM load failed:", cand.id, cand.opts, err?.message || err);
       }
     }
+  } finally {
+    llmLoading = false;
+    updateOracleState();
+    postProgress();
   }
+}
 
-  if (ttsReady && llmReady) {
+async function unloadLocalLlm() {
+  llmEnabled = false;
+  llmReady = false;
+  if (llmPipe) {
+    const old = llmPipe;
+    llmPipe = null;
+    try { await old.dispose?.(); } catch (_) {}
+  }
+  llmPct = 0;
+  llmLabel = "CCRU ARCHIVE // LIGHT MODE";
+  updateOracleState();
+  postProgress();
+}
+
+function updateOracleState() {
+  if (ttsReady && llmReady && llmEnabled) {
     oracleState = "LIVE";
   } else if (ttsReady) {
     oracleState = "NEURAL";
-    llmPct = 100;
-    llmLabel = "CCRU ARCHIVE // READY";
-  } else if (llmReady) {
+  } else if (loadingStarted) {
     oracleState = "TEXT_ONLY";
-  } else {
-    oracleState = "TEXT_ONLY";
-    llmPct = 100;
-    llmLabel = "CCRU ARCHIVE // READY";
   }
+}
+
+async function initModels(useLlm) {
+  llmEnabled = Boolean(useLlm);
+  if (loadingStarted) {
+    if (llmEnabled && !llmReady && !llmLoading) {
+      await loadLocalLlm();
+    }
+    return;
+  }
+  loadingStarted = true;
+  oracleState = "SUMMONING";
+  ttsPct = 2;
+  ttsLabel = "KOKORO-Q8 // FETCHING";
+  llmPct = 0;
+  llmLabel = llmEnabled ? "GEMMA3-270M // QUEUED" : "CCRU ARCHIVE // LIGHT MODE";
   postProgress();
+
+  const okTts = await loadKokoroTts();
+  if (okTts) {
+    oracleState = "NEURAL";
+    postProgress();
+    if (pendingNarrate) {
+      drainQueue();
+    }
+  } else {
+    ttsPct = 100;
+    ttsLabel = "KOKORO // UNAVAILABLE";
+    oracleState = "TEXT_ONLY";
+    postProgress();
+  }
+
+  if (llmEnabled) {
+    await loadLocalLlm();
+  } else {
+    llmPct = 100;
+    llmLabel = "CCRU ARCHIVE // LIGHT MODE";
+    updateOracleState();
+    postProgress();
+  }
 }
 
 async function synthesizeAndPostChunk(text, mode, utteranceId) {
@@ -255,7 +300,6 @@ async function synthesizeAndPostChunk(text, mode, utteranceId) {
   }
 }
 
-// Split a string into short speakable clauses for low-latency streaming playback
 function splitClauses(text) {
   const clean = sanitizeChunk(text);
   if (!clean) return [];
@@ -264,7 +308,7 @@ function splitClauses(text) {
   for (const part of clean.split(/(?<=[,;—.!?])\s+/)) {
     if (!part) continue;
     buf = buf ? `${buf} ${part}` : part;
-    if (buf.length >= 26) {
+    if (buf.length >= 28) {
       out.push(buf);
       buf = "";
     }
@@ -277,7 +321,6 @@ async function processNarrate(msg) {
   const { prompt, fallback_text, mode } = msg;
   const utteranceId = ++currentUtteranceId;
 
-  // Background TTS clause queue so TTS runs back-to-back as clauses arrive from LLM
   let ttsChain = Promise.resolve();
   let spokenAnyClause = false;
   const enqueueClause = (clause) => {
@@ -287,7 +330,7 @@ async function processNarrate(msg) {
     ttsChain = ttsChain.then(() => synthesizeAndPostChunk(clean, mode, utteranceId));
   };
 
-  if (llmReady && llmPipe && transformers?.TextStreamer) {
+  if (llmEnabled && llmReady && llmPipe && transformers?.TextStreamer) {
     try {
       const systemPrompt =
         mode === "Subdecadence"
@@ -302,6 +345,7 @@ async function processNarrate(msg) {
       let rawAccum = "";
       let flushedLen = 0;
       let hitSentenceEnd = false;
+      let lastSubPost = 0;
 
       const streamer = new transformers.TextStreamer(llmPipe.tokenizer, {
         skip_prompt: true,
@@ -312,10 +356,13 @@ async function processNarrate(msg) {
           const cleanNow = sanitizeChunk(rawAccum);
           if (!cleanNow) return;
 
-          // Update subtitle live as tokens stream
-          self.postMessage({ type: "subtitle", text: cleanNow });
+          // Throttle subtitle updates to ~10 Hz to avoid main-thread UI churn
+          const now = performance.now();
+          if (now - lastSubPost >= 100) {
+            lastSubPost = now;
+            self.postMessage({ type: "subtitle", text: cleanNow });
+          }
 
-          // Flush clause to Kokoro as soon as a natural boundary arrives
           const unFlushed = cleanNow.slice(flushedLen).trim();
           const boundary = unFlushed.match(/^(.{24,}?[,;—.!?])(?:\s|$)/);
           if (boundary) {
@@ -330,7 +377,7 @@ async function processNarrate(msg) {
       });
 
       await llmPipe(messages, {
-        max_new_tokens: 64,
+        max_new_tokens: 48,
         temperature: 0.4,
         top_p: 0.85,
         repetition_penalty: 1.15,
@@ -339,10 +386,8 @@ async function processNarrate(msg) {
         streamer,
       });
 
-      // Flush any trailing remainder after generation completes (avoid mid-sentence cutoffs)
       if (utteranceId === currentUtteranceId) {
         let finalClean = sanitizeChunk(rawAccum).slice(0, 260);
-        // If generation ended mid-sentence after a complete sentence, keep only complete sentences
         const complete = finalClean.match(/^[\s\S]*[.!?](?=\s|$)/);
         if (complete && complete[0].length >= 20) {
           finalClean = complete[0].trim();
@@ -360,7 +405,6 @@ async function processNarrate(msg) {
     }
   }
 
-  // If LLM wasn't ready or produced nothing, stream clauses from our rich CCRU archive script!
   if (!spokenAnyClause && utteranceId === currentUtteranceId) {
     const cleanFallback = sanitizeChunk(fallback_text);
     self.postMessage({ type: "subtitle", text: cleanFallback });
@@ -390,10 +434,15 @@ self.onmessage = (ev) => {
   const msg = ev.data;
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "init") {
-    initModels();
+    initModels(Boolean(msg.use_llm));
+  } else if (msg.type === "set_llm") {
+    if (msg.enabled) {
+      llmEnabled = true;
+      loadLocalLlm();
+    } else {
+      unloadLocalLlm();
+    }
   } else if (msg.type === "narrate") {
-    // Supersede any older in-flight utterance immediately.
-    // Wait until Kokoro neural TTS is online before speaking (never fall back to robotic OS voice).
     pendingNarrate = msg;
     if (ttsReady) {
       drainQueue();

@@ -425,18 +425,6 @@ pub fn start() {
                 })
                 .is_animating(|_| true)
                 .on_frame(move |s: &mut HostAppState, frame: &mut RelicFrame<'_>| {
-                    let dt = frame.dt();
-                    let active_motion = s.snapshot.channeling.is_some()
-                        || s.ui_dirty
-                        || s.copied_flash > 0.0;
-                    let min_interval = if active_motion { 1.0 / 60.0 } else { 1.0 / 30.0 };
-                    s.render_accum += dt;
-                    if s.render_accum < min_interval {
-                        return;
-                    }
-                    let step_dt = s.render_accum.min(0.1);
-                    s.render_accum = 0.0;
-
                     let dev = frame.device();
                     {
                         let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
@@ -459,7 +447,7 @@ pub fn start() {
                     }
 
                     let (scene, camera, projections) = s.scene_ctrl.update_and_build(
-                        step_dt,
+                        frame.dt(),
                         &s.snapshot,
                         s.viewport_w,
                         s.viewport_h,

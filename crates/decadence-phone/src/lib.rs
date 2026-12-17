@@ -600,32 +600,26 @@ pub fn start() {
         ..AppSpec::new("Decadence Rune // Phone", (390.0, 844.0), PhoneAppState::default, ui::view)
     };
 
+    let mut post = PostProcessConfig::default();
+    post.bloom.enabled = false;
+    post.ssao.enabled = false;
+    post.fxaa = false;
+
     App::new(spec)
         .with_relic_config(
             RelicConfig::new()
-                // 1× MSAA without multi-pass HDR bloom keeps mobile WebGPU silky smooth & cool
-                // (custom WGSL card shader + neon borders already provide crisp glow).
+                // 1× MSAA with bloom/SSAO/FXAA disabled keeps mobile WebGPU fast while
+                // preserving Relic's standard present_scene blit pipeline.
                 .formats(TargetFormats {
                     samples: 1,
                     ..TargetFormats::default()
                 })
-                .post_processing(None)
+                .post_processing(Some(post))
                 .on_tick(|s: &mut PhoneAppState, dt: f32| {
                     s.step_physics(dt);
                 })
                 .is_animating(|_s: &PhoneAppState| true)
                 .on_frame(move |s: &mut PhoneAppState, frame: &mut RelicFrame<'_>| {
-                    let active_motion = s.dragging
-                        || s.launch_anim > 0.0
-                        || (s.awaken_anim > 0.0 && s.awaken_anim < 1.0)
-                        || s.commit_flash > 0.01;
-                    let min_interval = if active_motion { 1.0 / 60.0 } else { 1.0 / 30.0 };
-                    s.render_accum += frame.dt();
-                    if s.render_accum < min_interval {
-                        return;
-                    }
-                    s.render_accum = 0.0;
-
                     let dev = frame.device();
                     // Avoid Relic 625eccc WebGPU RenderBundle StencilReadOnly validation mismatch
                     let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
@@ -664,7 +658,7 @@ pub fn start() {
                     };
 
                     let (scene, camera) = build_phone_scene(&s.assets, &params);
-                    frame.present_scene(0, &scene, &camera, None);
+                    frame.present_scene(0, &scene, &camera, Some(post));
 
                     // Only rebuild 2D Rune UI when quantized CH_SYNC % or commit flash actually changes
                     let sync_pct = (s.swipe_progress * 50.0) as u32;

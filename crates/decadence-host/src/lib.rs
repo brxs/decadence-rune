@@ -54,6 +54,9 @@ pub struct HostAppState {
     player_to_peer: HashMap<String, String>,
     pub viewport_w: f32,
     pub viewport_h: f32,
+    ui_dirty: bool,
+    last_proj_hash: u64,
+    render_accum: f32,
 }
 
 impl Default for HostAppState {
@@ -95,6 +98,9 @@ impl Default for HostAppState {
             player_to_peer: HashMap::new(),
             viewport_w: 1440.0,
             viewport_h: 900.0,
+            ui_dirty: true,
+            last_proj_hash: 0,
+            render_accum: 1.0,
         }
     }
 }
@@ -404,13 +410,33 @@ pub fn start() {
                 .post_processing(Some(post))
                 .on_tick(|s: &mut HostAppState, dt: f32| {
                     if s.copied_flash > 0.0 {
+                        let was_pos = s.copied_flash > 0.0;
                         s.copied_flash = (s.copied_flash - dt).max(0.0);
+                        if was_pos && s.copied_flash == 0.0 {
+                            s.ui_dirty = true;
+                        }
                     }
-                    let _ = s.oracle.tick(dt);
-                    let _ = s.poll_network();
+                    if s.oracle.tick(dt) {
+                        s.ui_dirty = true;
+                    }
+                    if s.poll_network() {
+                        s.ui_dirty = true;
+                    }
                 })
                 .is_animating(|_| true)
                 .on_frame(move |s: &mut HostAppState, frame: &mut RelicFrame<'_>| {
+                    let dt = frame.dt();
+                    let active_motion = s.snapshot.channeling.is_some()
+                        || s.ui_dirty
+                        || s.copied_flash > 0.0;
+                    let min_interval = if active_motion { 1.0 / 60.0 } else { 1.0 / 30.0 };
+                    s.render_accum += dt;
+                    if s.render_accum < min_interval {
+                        return;
+                    }
+                    let step_dt = s.render_accum.min(0.1);
+                    s.render_accum = 0.0;
+
                     let dev = frame.device();
                     {
                         let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
@@ -423,22 +449,74 @@ pub fn start() {
                     }
 
                     if let Some([_x, _y, w, h]) = frame.slot_rect(0) {
-                        s.viewport_w = w.max(1.0);
-                        s.viewport_h = h.max(1.0);
+                        let nw = w.max(1.0);
+                        let nh = h.max(1.0);
+                        if (nw - s.viewport_w).abs() > 0.5 || (nh - s.viewport_h).abs() > 0.5 {
+                            s.viewport_w = nw;
+                            s.viewport_h = nh;
+                            s.ui_dirty = true;
+                        }
                     }
 
                     let (scene, camera, projections) = s.scene_ctrl.update_and_build(
-                        frame.dt(),
+                        step_dt,
                         &s.snapshot,
                         s.viewport_w,
                         s.viewport_h,
                     );
-                    s.projections = projections;
+                    let proj_hash = hash_projections(&projections);
+                    let proj_changed = proj_hash != s.last_proj_hash;
+                    if proj_changed {
+                        s.last_proj_hash = proj_hash;
+                        s.projections = projections;
+                    }
                     frame.present_scene(0, &scene, &camera, Some(post));
-                    frame.invalidate_ui();
+
+                    // Only trigger Rune text/layout rebuild when state or quantized pin coords changed!
+                    if s.ui_dirty || proj_changed {
+                        s.ui_dirty = false;
+                        frame.invalidate_ui();
+                    }
                 }),
         )
         .run();
+}
+
+/// Fast FNV-1a hash of quantized (2px) 2D pin positions so subpixel camera sway
+/// never triggers redundant 60-120Hz Rune UI text/layout rebuilds.
+fn hash_projections(p: &HudProjections) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    mix(p.stations.len() as u64);
+    for st in &p.stations {
+        mix(st.number as u64);
+        mix((st.x * 0.5) as i32 as u64);
+        mix((st.y * 0.5) as i32 as u64);
+        if let (Some(ax), Some(ay), Some(sc)) = (st.arc_x, st.arc_y, st.pair_score) {
+            mix((ax * 0.5) as i32 as u64);
+            mix((ay * 0.5) as i32 as u64);
+            mix(sc as u64);
+        }
+    }
+    mix(p.players.len() as u64);
+    for pl in &p.players {
+        mix((pl.x * 0.5) as i32 as u64);
+        mix((pl.y * 0.5) as i32 as u64);
+        mix(pl.active as u64);
+        mix(pl.connected as u64);
+        mix(pl.volunteering as u64);
+        mix((pl.channeling * 25.0) as u64);
+    }
+    mix(p.numogram_zones.len() as u64);
+    for z in &p.numogram_zones {
+        mix(z.zone as u64);
+        mix((z.x * 0.5) as i32 as u64);
+        mix((z.y * 0.5) as i32 as u64);
+    }
+    h
 }
 
 fn format_ticker_event(ev: &GameEvent) -> Option<String> {

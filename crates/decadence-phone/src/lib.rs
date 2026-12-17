@@ -62,6 +62,8 @@ pub struct PhoneAppState {
     awaken_anim: f32,
     pub(crate) commit_flash: f32,
     pub(crate) volunteering: bool,
+    render_accum: f32,
+    last_ui_sig: u32,
 
     pub(crate) last_event_text: String,
 }
@@ -125,6 +127,8 @@ impl Default for PhoneAppState {
             awaken_anim: 0.0,
             commit_flash: 0.0,
             volunteering: false,
+            render_accum: 1.0,
+            last_ui_sig: 0,
             last_event_text: "AWAITING_JACK_IN // SELECT_AVATAR".to_string(),
         }
     }
@@ -596,28 +600,32 @@ pub fn start() {
         ..AppSpec::new("Decadence Rune // Phone", (390.0, 844.0), PhoneAppState::default, ui::view)
     };
 
-    let mut post = PostProcessConfig::default();
-    post.bloom.enabled = true;
-    post.bloom.intensity = 0.42;
-    post.bloom.threshold = 0.72;
-    post.ssao.enabled = false;
-    post.fxaa = true;
-
     App::new(spec)
         .with_relic_config(
             RelicConfig::new()
-                // 1× MSAA + FXAA avoids 4× multisampled HDR/depth targets, MSAA resolve passes,
-                // and multisampled shader variants on mobile WebGPU for faster Frame-1 cold start.
+                // 1× MSAA without multi-pass HDR bloom keeps mobile WebGPU silky smooth & cool
+                // (custom WGSL card shader + neon borders already provide crisp glow).
                 .formats(TargetFormats {
                     samples: 1,
                     ..TargetFormats::default()
                 })
-                .post_processing(Some(post))
+                .post_processing(None)
                 .on_tick(|s: &mut PhoneAppState, dt: f32| {
                     s.step_physics(dt);
                 })
                 .is_animating(|_s: &PhoneAppState| true)
                 .on_frame(move |s: &mut PhoneAppState, frame: &mut RelicFrame<'_>| {
+                    let active_motion = s.dragging
+                        || s.launch_anim > 0.0
+                        || (s.awaken_anim > 0.0 && s.awaken_anim < 1.0)
+                        || s.commit_flash > 0.01;
+                    let min_interval = if active_motion { 1.0 / 60.0 } else { 1.0 / 30.0 };
+                    s.render_accum += frame.dt();
+                    if s.render_accum < min_interval {
+                        return;
+                    }
+                    s.render_accum = 0.0;
+
                     let dev = frame.device();
                     // Avoid Relic 625eccc WebGPU RenderBundle StencilReadOnly validation mismatch
                     let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
@@ -656,10 +664,14 @@ pub fn start() {
                     };
 
                     let (scene, camera) = build_phone_scene(&s.assets, &params);
-                    frame.present_scene(0, &scene, &camera, Some(post));
+                    frame.present_scene(0, &scene, &camera, None);
 
-                    // Refresh 2D Rune UI when swipe telemetry or commit flash is actively moving
-                    if s.dragging || s.commit_flash > 0.01 || s.launch_anim > 0.0 {
+                    // Only rebuild 2D Rune UI when quantized CH_SYNC % or commit flash actually changes
+                    let sync_pct = (s.swipe_progress * 50.0) as u32;
+                    let flash_q = (s.commit_flash * 12.0) as u32;
+                    let ui_sig = (sync_pct << 8) | (flash_q << 1) | (s.dragging as u32);
+                    if ui_sig != s.last_ui_sig {
+                        s.last_ui_sig = ui_sig;
                         frame.invalidate_ui();
                     }
                 }),

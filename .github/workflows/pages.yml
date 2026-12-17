@@ -14,21 +14,67 @@ concurrency:
   group: "pages"
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo registry, git deps, and target/
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "wasm-pages"
+          cache-targets: true
+          cache-on-failure: true
+
+      - name: Detect wasm-bindgen version from Cargo.lock
+        id: wb
+        shell: bash
+        run: |
+          VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Detected wasm-bindgen ${VER}"
+
+      - name: Install wasm-bindgen-cli (prebuilt binary)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.wb.outputs.version }}
+
+      - name: Build Host and Phone WASM bundles
+        shell: bash
+        run: |
+          cargo build --target wasm32-unknown-unknown --release \
+            -p decadence-host -p decadence-phone
+          mkdir -p web/pkg/host web/pkg/phone
+          wasm-bindgen --target web --no-typescript --remove-name-section \
+            --out-dir web/pkg/host \
+            target/wasm32-unknown-unknown/release/decadence_host.wasm
+          wasm-bindgen --target web --no-typescript --remove-name-section \
+            --out-dir web/pkg/phone \
+            target/wasm32-unknown-unknown/release/decadence_phone.wasm
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload web artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
   deploy:
+    needs: build
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-      - name: Upload web artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: web
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

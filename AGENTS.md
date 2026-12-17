@@ -25,6 +25,6 @@ just serve         # serve web/ on http://127.0.0.1:8080/
 * **Relic WebGPU workaround**: Keep `set_render_bundles(false)` and `set_depth_prepass(false)` on
   Relic viewports in `on_frame` to prevent Chrome WebGPU `StencilReadOnly` validation errors.
 * **Custom WGSL shaders**: Relic binds the texture sampler as `tex_sampler` (not `samp0`).
-* **Deployment**: `.github/workflows/pages.yml` deploys `web/` directly to GitHub Pages. Rebuild
-  `just build` before committing changes that affect `decadence-host` or `decadence-phone` so
-  `web/pkg/` stays in sync.
+* **Deployment**: `.github/workflows/pages.yml` builds both WASM bundles in CI (with Cargo +
+  `wasm-bindgen-cli` caching) and deploys `web/` to GitHub Pages. `web/pkg/` is gitignored; run
+  `just build` locally when testing with `just serve`.

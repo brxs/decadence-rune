@@ -21,7 +21,7 @@ just serve         # serve web/ on http://127.0.0.1:8080/
 ## Repo Boundaries & Conventions
 * **Pure Rust UI**: All Host and Phone UI lives in Rune (`crates/decadence-host/src/hud.rs`,
   `crates/decadence-phone/src/ui.rs`). Keep `web/index.html` strictly as a minimal WebGPU check +
-  WASM loader; `web/oracle-worker.js` is the only JS worker (for ONNX/Transformers.js WebGPU).
+  WASM loader.
 * **Relic WebGPU workaround**: Keep `set_render_bundles(false)` and `set_depth_prepass(false)` on
   Relic viewports in `on_frame` to prevent Chrome WebGPU `StencilReadOnly` validation errors.
 * **Custom WGSL shaders**: Relic binds the texture sampler as `tex_sampler` (not `samp0`).

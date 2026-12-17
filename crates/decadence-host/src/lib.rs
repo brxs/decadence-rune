@@ -9,7 +9,6 @@
 mod avatars;
 mod card_tex;
 mod hud;
-mod oracle;
 mod qr;
 mod scene;
 
@@ -25,7 +24,6 @@ use relic_rune::prelude::*;
 use rune::{Pixels, Tx, Waker};
 use wasm_bindgen::prelude::*;
 
-use crate::oracle::OracleClient;
 use crate::qr::build_qr_pixels;
 use crate::scene::{HostScene, HudProjections};
 
@@ -48,7 +46,6 @@ pub struct HostAppState {
     pub qr_collapsed: bool,
     pub show_rules: bool,
     pub copied_flash: f32,
-    pub oracle: OracleClient,
     pub ticker_history: Vec<String>,
     peer_to_player: HashMap<String, String>,
     player_to_peer: HashMap<String, String>,
@@ -88,7 +85,6 @@ impl Default for HostAppState {
             qr_collapsed: false,
             show_rules: false,
             copied_flash: 0.0,
-            oracle: OracleClient::default(),
             ticker_history: vec![
                 "CCRU // DECADENCE_RUNE CONSOLE INITIALIZED :: ATLANTEAN CROSS ONLINE".to_string(),
                 "STATIONS [+9 NUNNIL IXOR] [+8 DOMU LOGUHN] [+7 HUMMPA TADDUM] [+6 SATTAR TRIXUS] [+5 METAKA METAKA]".to_string(),
@@ -279,7 +275,6 @@ impl HostAppState {
         let snap = self.engine.snapshot();
         for ev in &events {
             self.scene_ctrl.on_event(ev, &snap);
-            self.oracle.narrate_event(ev, &snap);
             if let Some(line) = format_ticker_event(ev) {
                 self.ticker_history.insert(0, line);
                 if self.ticker_history.len() > 8 {
@@ -334,9 +329,7 @@ fn on_setup(s: &mut HostAppState, waker: Waker) {
 }
 
 fn on_poll(s: &mut HostAppState, _clock_secs: f64, _tx: &mut Tx) -> bool {
-    let net_changed = s.poll_network();
-    let oracle_changed = s.oracle.tick(0.0);
-    net_changed || oracle_changed
+    s.poll_network()
 }
 
 fn on_key(s: &mut HostAppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -354,10 +347,6 @@ fn on_key(s: &mut HostAppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(t) if t.eq_ignore_ascii_case("q") => {
             s.qr_collapsed = !s.qr_collapsed;
-            true
-        }
-        Key::Text(t) if t.eq_ignore_ascii_case("v") => {
-            s.oracle.toggle();
             true
         }
         Key::Text(t) if t == "?" => {
@@ -413,9 +402,6 @@ pub fn start() {
                         if was_pos && s.copied_flash == 0.0 {
                             s.ui_dirty = true;
                         }
-                    }
-                    if s.oracle.tick(dt) {
-                        s.ui_dirty = true;
                     }
                     if s.poll_network() {
                         s.ui_dirty = true;

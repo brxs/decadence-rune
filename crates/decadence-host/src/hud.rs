@@ -79,25 +79,11 @@ pub fn view(s: &HostAppState, _cx: &mut Cx<HostAppState>) -> El {
             .child(build_top_left_hud(s, pal)),
     ));
 
-    // 3b. Bottom-Left Voice Oracle Speaking Orb & Collapsible Config Panel
-    root = root.child(occlude_orbit(build_bottom_left_oracle(s, pal)));
-
     // 4. Top-Right Collapsible QR Uplink & Lobby Control Dock
     root = root.child(occlude_orbit(build_top_right_dock(s, pal)));
 
     // 5. Bottom Scrolling Occult Cyber-Incantation Ticker
     root = root.child(occlude_orbit(build_bottom_ticker(s, pal)));
-
-    // 5b. Floating Oracle Subtitle Banner (hidden while an outcome modal displays the verdict directly)
-    let showing_outcome = matches!(
-        snap.phase,
-        GamePhase::AeonConcluded | GamePhase::RoundComplete
-    );
-    if !showing_outcome {
-        if let Some(sub) = s.oracle.current_subtitle() {
-            root = root.child(build_oracle_subtitle(sub, s.oracle.is_panel_open(), pal));
-        }
-    }
 
     // 6. Round Complete / Pandemonium Matrix Demon Invocation Modal
     if let Some(modal) = build_outcome_modal(s, pal) {
@@ -356,390 +342,6 @@ fn build_top_left_hud(s: &HostAppState, pal: Palette) -> El {
                         .color(pal.accent_bright)
                         .wrap(),
                 ),
-        )
-}
-
-fn build_bottom_left_oracle(s: &HostAppState, pal: Palette) -> El {
-    let enabled = s.oracle.is_enabled();
-    let open = s.oracle.is_panel_open();
-    let llm_on = s.oracle.is_llm_enabled();
-    let badge = s.oracle.state_badge();
-    let speaking = s.oracle.is_speaking();
-    let level = s.oracle.audio_level();
-    let phase = s.oracle.orb_phase();
-    let is_sub = s.snapshot.mode == GameMode::Subdecadence;
-
-    let accent_hex = if is_sub { 0xFF2040 } else { 0x00FF66 };
-    let bright_hex = if is_sub { 0xFF8095 } else { 0x80FFB3 };
-
-    let mut dock = col()
-        .key("hud-oracle-bottom-left")
-        .pin(Some(16.0), None, None, Some(42.0))
-        .gap(8.0);
-
-    // 1. Collapsible Configuration Panel (opens above the orb; collapsing NEVER stops the oracle)
-    if open {
-        let bar_max_w = 324.0_f32;
-        let mut cfg_panel = col()
-            .key("hud-oracle-config")
-            .w(350.0)
-            .px(12.0)
-            .py(10.0)
-            .gap(7.0)
-            .fill(pal.panel_bg)
-            .border(1.0, if enabled { pal.accent } else { pal.accent_dim })
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(6.0)
-                    .child(
-                        text("VOICE ORACLE // CONFIG")
-                            .font(mono(10.0, 700.0))
-                            .color(pal.accent_bright)
-                            .grow(1.0),
-                    )
-                    .child(
-                        row()
-                            .px(6.0)
-                            .py(2.0)
-                            .fill(if enabled { pal.accent_bg_hover } else { pal.accent_bg })
-                            .border(1.0, if enabled { pal.accent } else { pal.accent_dim })
-                            .child(
-                                text(badge)
-                                    .font(mono(8.5, 700.0))
-                                    .color(if enabled { pal.white_ink } else { pal.sub_ink }),
-                            ),
-                    )
-                    .child(crt_btn(
-                        "btn-oracle-collapse",
-                        "–",
-                        pal,
-                        false,
-                        true,
-                        |st: &mut HostAppState, _| {
-                            st.oracle.toggle_panel();
-                        },
-                    )),
-            )
-            // Engine mode toggle: LIGHT (Kokoro-Q8 WASM + CCRU archive) vs + LOCAL LLM
-            .child(
-                row()
-                    .w_full()
-                    .gap(6.0)
-                    .child(
-                        crt_btn(
-                            "btn-oracle-mode-light",
-                            "LIGHT [ARCHIVE]",
-                            pal,
-                            !llm_on,
-                            true,
-                            |st: &mut HostAppState, _| {
-                                if st.oracle.is_llm_enabled() {
-                                    st.oracle.toggle_llm();
-                                }
-                            },
-                        )
-                        .grow(1.0),
-                    )
-                    .child(
-                        crt_btn(
-                            "btn-oracle-mode-llm",
-                            "+ LOCAL LLM",
-                            pal,
-                            llm_on,
-                            true,
-                            |st: &mut HostAppState, _| {
-                                if !st.oracle.is_llm_enabled() {
-                                    st.oracle.toggle_llm();
-                                }
-                            },
-                        )
-                        .grow(1.0),
-                    ),
-            )
-            .child(
-                text(if llm_on {
-                    "Kokoro-Q8 WASM voice + Gemma3-270M local LLM (~340 MB). Toggle LIGHT to unload LLM."
-                } else {
-                    "LIGHT MODE: Kokoro-Q8 WASM voice (~90 MB, zero GPU lag) + instant CCRU archive scripts."
-                })
-                .font(mono(8.5, 400.0))
-                .color(pal.sub_ink)
-                .wrap(),
-            );
-
-        if enabled {
-            let tts_pct = s.oracle.tts_pct();
-            let tts_fill =
-                (bar_max_w * (tts_pct as f32 / 100.0)).max(if tts_pct > 0 { 4.0 } else { 0.0 });
-            cfg_panel = cfg_panel.child(oracle_progress_row(
-                "TTS",
-                s.oracle.tts_label(),
-                tts_pct,
-                tts_fill,
-                bar_max_w,
-                pal,
-            ));
-
-            if llm_on {
-                let llm_pct = s.oracle.llm_pct();
-                let llm_fill = (bar_max_w * (llm_pct as f32 / 100.0))
-                    .max(if llm_pct > 0 { 4.0 } else { 0.0 });
-                cfg_panel = cfg_panel.child(oracle_progress_row(
-                    "LLM",
-                    s.oracle.llm_label(),
-                    llm_pct,
-                    llm_fill,
-                    bar_max_w,
-                    pal,
-                ));
-            }
-        }
-
-        cfg_panel = cfg_panel.child(
-            crt_btn(
-                if enabled {
-                    "btn-banish-oracle"
-                } else {
-                    "btn-summon-oracle"
-                },
-                if enabled {
-                    "BANISH ORACLE [V]"
-                } else {
-                    "SUMMON THE ORACLE [V]"
-                },
-                pal,
-                !enabled,
-                true,
-                |st: &mut HostAppState, _| {
-                    st.oracle.toggle();
-                },
-            )
-            .w_full(),
-        );
-
-        dock = dock.child(cfg_panel);
-    }
-
-    // 2. Always-visible Speaking Orb + Compact Control Pill
-    let breath = (phase.sin() * 0.5 + 0.5).clamp(0.0, 1.0);
-    let energy = if !enabled {
-        0.0
-    } else if speaking {
-        (0.28 + level * 0.72).clamp(0.0, 1.0)
-    } else if badge == "SUMMONING" {
-        0.18 + breath * 0.35
-    } else {
-        0.08 + breath * 0.14
-    };
-
-    let orb_box = 58.0_f32;
-    let halo_d = (36.0 + energy * 22.0).clamp(36.0, 58.0);
-    let mid_d = (30.0 + (energy * 14.0) + (phase * 1.7).cos().abs() * if speaking { 5.0 } else { 1.5 })
-        .clamp(30.0, 48.0);
-    let core_d = (24.0 + energy * 6.0).clamp(24.0, 32.0);
-
-    let halo_alpha = if enabled { 0.10 + energy * 0.32 } else { 0.04 };
-    let mid_alpha = if enabled { 0.22 + energy * 0.45 } else { 0.12 };
-    let core_alpha = if enabled { 0.35 + energy * 0.55 } else { 0.10 };
-
-    // 5-bar micro voice spectrum inside the orb core
-    let mut bars = row().gap(2.0).center();
-    for i in 0..5 {
-        let fi = i as f32;
-        let center_bias = 1.0 - (fi - 2.0).abs() * 0.22;
-        let wave = (phase * (1.3 + fi * 0.42) + fi * 1.15).sin() * 0.5 + 0.5;
-        let h = if !enabled {
-            3.0
-        } else if speaking {
-            (4.0 + (level * 14.0 * center_bias) * (0.45 + wave * 0.55)).clamp(3.0, 18.0)
-        } else if badge == "SUMMONING" {
-            (4.0 + wave * 8.0 * center_bias).clamp(3.0, 12.0)
-        } else {
-            (3.0 + wave * 3.0 * center_bias).clamp(3.0, 6.0)
-        };
-        bars = bars.child(
-            el().w(2.5)
-                .h(h)
-                .radius(2.0)
-                .fill(rune_srgb_color(
-                    if speaking { bright_hex } else { accent_hex },
-                    if enabled { 0.92 } else { 0.35 },
-                )),
-        );
-    }
-
-    let orb_widget = el()
-        .key("oracle-speaking-orb")
-        .w(orb_box)
-        .h(orb_box)
-        .cursor(Cursor::Pointer)
-        .on_press(|st: &mut HostAppState| {
-            st.oracle.toggle_panel();
-        })
-        // Outer acoustic halo
-        .child(
-            el().pin(
-                Some((orb_box - halo_d) * 0.5),
-                Some((orb_box - halo_d) * 0.5),
-                None,
-                None,
-            )
-            .w(halo_d)
-            .h(halo_d)
-            .radius(999.0)
-            .fill(rune_srgb_color(accent_hex, halo_alpha))
-            .border(1.0, rune_srgb_color(accent_hex, if enabled { 0.35 + energy * 0.55 } else { 0.18 })),
-        )
-        // Mid resonant ring
-        .child(
-            el().pin(
-                Some((orb_box - mid_d) * 0.5),
-                Some((orb_box - mid_d) * 0.5),
-                None,
-                None,
-            )
-            .w(mid_d)
-            .h(mid_d)
-            .radius(999.0)
-            .fill(rune_srgb_color(accent_hex, mid_alpha * 0.45))
-            .border(1.5, rune_srgb_color(bright_hex, mid_alpha)),
-        )
-        // Luminous core + 5-bar audio spectrum
-        .child(
-            row()
-                .pin(
-                    Some((orb_box - core_d) * 0.5),
-                    Some((orb_box - core_d) * 0.5),
-                    None,
-                    None,
-                )
-                .w(core_d)
-                .h(core_d)
-                .radius(999.0)
-                .center()
-                .fill(rune_srgb_color(if is_sub { 0x160307 } else { 0x04140A }, 0.94))
-                .border(1.5, rune_srgb_color(bright_hex, core_alpha))
-                .child(bars),
-        );
-
-    let orb_status_text = if !enabled {
-        "DORMANT".to_string()
-    } else if speaking {
-        "SPEAKING".to_string()
-    } else if badge == "SUMMONING" {
-        format!("BOOT {:02}%", s.oracle.tts_pct())
-    } else if llm_on {
-        "LIVE // LLM".to_string()
-    } else {
-        "ONLINE // LIGHT".to_string()
-    };
-
-    let mut pill = row()
-        .key("oracle-orb-pill")
-        .px(8.0)
-        .py(4.0)
-        .gap(8.0)
-        .center_y()
-        .radius(999.0)
-        .fill(rune_srgb_color(if is_sub { 0x0F0306 } else { 0x030B06 }, 0.90))
-        .border(
-            1.5,
-            if speaking {
-                pal.accent_bright
-            } else if enabled {
-                pal.accent
-            } else {
-                pal.accent_dim
-            },
-        )
-        .child(orb_widget)
-        .child(
-            col()
-                .gap(2.0)
-                .child(
-                    text("ORACLE")
-                        .font(mono(9.5, 700.0))
-                        .color(pal.accent_bright),
-                )
-                .child(
-                    text(orb_status_text)
-                        .font(mono(8.5, 600.0))
-                        .color(if speaking {
-                            pal.white_ink
-                        } else if enabled {
-                            pal.accent
-                        } else {
-                            pal.sub_ink
-                        }),
-                ),
-        );
-
-    if !enabled {
-        pill = pill.child(crt_btn(
-            "btn-orb-summon",
-            "SUMMON",
-            pal,
-            true,
-            true,
-            |st: &mut HostAppState, _| {
-                st.oracle.toggle();
-            },
-        ));
-    }
-
-    pill = pill.child(crt_btn(
-        "btn-orb-cfg",
-        if open { "CFG ▾" } else { "CFG ▴" },
-        pal,
-        open,
-        true,
-        |st: &mut HostAppState, _| {
-            st.oracle.toggle_panel();
-        },
-    ));
-
-    dock.child(pill)
-}
-
-fn oracle_progress_row(
-    tag: &str,
-    label: &str,
-    pct: u8,
-    fill_w: f32,
-    max_w: f32,
-    pal: Palette,
-) -> El {
-    let pct_str = if pct >= 100 {
-        "READY".to_string()
-    } else {
-        format!("{pct:02}%")
-    };
-    col()
-        .w_full()
-        .gap(3.0)
-        .child(
-            row()
-                .w_full()
-                .child(
-                    text(format!("{tag} // {label}"))
-                        .font(mono(9.0, 500.0))
-                        .color(pal.accent)
-                        .grow(1.0),
-                )
-                .child(
-                    text(pct_str)
-                        .font(mono(9.0, 700.0))
-                        .color(if pct >= 100 { pal.white_ink } else { pal.sub_ink }),
-                ),
-        )
-        .child(
-            el().w(max_w)
-                .h(6.0)
-                .fill(pal.accent_bg)
-                .border(1.0, pal.accent_dim)
-                .child(el().w(fill_w).h(4.0).fill(pal.accent)),
         )
 }
 
@@ -1036,38 +638,6 @@ fn build_top_right_dock(s: &HostAppState, pal: Palette) -> El {
     dock
 }
 
-fn build_oracle_subtitle(subtitle: &str, oracle_panel_open: bool, pal: Palette) -> El {
-    let left_pad = if oracle_panel_open { 384.0 } else { 286.0 };
-    row()
-        .key("oracle-subtitle-wrap")
-        .pin(Some(left_pad), None, Some(120.0), Some(42.0))
-        .center()
-        .inert()
-        .child(
-            row()
-                .key("oracle-subtitle-pill")
-                .w_full()
-                .px(14.0)
-                .py(8.0)
-                .gap(10.0)
-                .center_y()
-                .fill(rune_srgb_color(0x030805, 0.92))
-                .border(1.5, pal.accent)
-                .child(
-                    text("ORACLE //")
-                        .font(mono(10.5, 700.0))
-                        .color(pal.accent_bright),
-                )
-                .child(
-                    text(subtitle)
-                        .font(mono(11.0, 500.0))
-                        .color(pal.white_ink)
-                        .wrap()
-                        .grow(1.0),
-                ),
-        )
-}
-
 fn build_bottom_ticker(s: &HostAppState, pal: Palette) -> El {
     let feed = if s.ticker_history.is_empty() {
         "CCRU // DECADENCE_RUNE CONSOLE ONLINE".to_string()
@@ -1195,10 +765,6 @@ fn build_outcome_modal(s: &HostAppState, pal: Palette) -> Option<El> {
                 )
                 .child(domains);
 
-            if let Some(verdict) = s.oracle.latest_verdict() {
-                card = card.child(build_modal_verdict_box(verdict, pal));
-            }
-
             card = card.child(
                 row()
                     .w_full()
@@ -1293,10 +859,6 @@ fn build_outcome_modal(s: &HostAppState, pal: Palette) -> Option<El> {
                     .wrap(),
                 );
 
-            if let Some(verdict) = s.oracle.latest_verdict() {
-                card = card.child(build_modal_verdict_box(verdict, pal));
-            }
-
             card = card.child(
                 row()
                     .w_full()
@@ -1339,28 +901,6 @@ fn build_outcome_modal(s: &HostAppState, pal: Palette) -> Option<El> {
         }
         _ => None,
     }
-}
-
-fn build_modal_verdict_box(verdict: &str, pal: Palette) -> El {
-    col()
-        .key("modal-oracle-verdict")
-        .w_full()
-        .px(12.0)
-        .py(9.0)
-        .gap(4.0)
-        .fill(pal.accent_bg)
-        .border(1.0, pal.accent)
-        .child(
-            text("ORACLE VERDICT //")
-                .font(mono(9.5, 700.0))
-                .color(pal.accent_bright),
-        )
-        .child(
-            text(verdict)
-                .font(mono(11.0, 500.0))
-                .color(pal.white_ink)
-                .wrap(),
-        )
 }
 
 fn build_rules_modal(pal: Palette) -> El {
@@ -1432,7 +972,7 @@ fn build_rules_modal(pal: Palette) -> El {
                         ))
                         .child(section(
                             "05 // CONSOLE CONTROLS",
-                            "• DRAG 3D TABLE: Orbit camera   • SCROLL WHEEL: Zoom camera\n• [Q] KEY: Toggle QR Uplink dock   • [V] KEY: Toggle Local Voice Oracle\n• [?] KEY: Toggle Field Manual   • [ESC]: Close modal",
+                            "• DRAG 3D TABLE: Orbit camera   • SCROLL WHEEL: Zoom camera\n• [Q] KEY: Toggle QR Uplink dock   • [?] KEY: Toggle Field Manual\n• [ESC]: Close modal",
                         )),
                 ),
         )

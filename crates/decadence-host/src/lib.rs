@@ -365,6 +365,12 @@ pub fn start() {
         )));
     }));
 
+    let mut cinematic = CinematicPostConfig::crt_cyber();
+    cinematic.scanline_intensity = 0.14;
+    cinematic.phosphor_grid = 0.06;
+    cinematic.chromatic_aberration = 0.0015;
+    cinematic.crt_curvature = 0.025;
+
     let mut post = PostProcessConfig::default();
     post.bloom.enabled = true;
     post.bloom.threshold = 0.72;
@@ -372,6 +378,7 @@ pub fn start() {
     post.bloom.radius = 0.88;
     post.ssao.enabled = false;
     post.fxaa = true;
+    post.cinematic = cinematic;
 
     let spec = AppSpec {
         setup: Some(on_setup),
@@ -394,6 +401,8 @@ pub fn start() {
                     samples: 1,
                     ..TargetFormats::default()
                 })
+                .with_hdr_compact(true)
+                .with_shader_f16(true)
                 .post_processing(Some(post))
                 .on_tick(|s: &mut HostAppState, dt: f32| {
                     if s.copied_flash > 0.0 {
@@ -409,17 +418,6 @@ pub fn start() {
                 })
                 .is_animating(|_| true)
                 .on_frame(move |s: &mut HostAppState, frame: &mut RelicFrame<'_>| {
-                    let dev = frame.device();
-                    {
-                        let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
-                        if renderer.render_bundles() {
-                            renderer.set_render_bundles(false);
-                        }
-                        if renderer.depth_prepass() {
-                            renderer.set_depth_prepass(false);
-                        }
-                    }
-
                     if let Some([_x, _y, w, h]) = frame.slot_rect(0) {
                         let nw = w.max(1.0);
                         let nh = h.max(1.0);

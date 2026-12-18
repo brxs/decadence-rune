@@ -627,10 +627,12 @@ pub fn start() {
         ..AppSpec::new("Decadence // Phone", (390.0, 844.0), PhoneAppState::default, ui::view)
     };
 
-    let mut post = PostProcessConfig::default();
-    post.bloom.enabled = false;
-    post.ssao.enabled = false;
-    post.fxaa = false;
+    let post = PostProcessConfig::default()
+        .without_bloom()
+        .without_ssao()
+        .without_fxaa()
+        .with_tone_mapping(ToneMapping::None);
+    debug_assert!(post.is_noop());
 
     App::new(spec)
         .with_relic_config(
@@ -647,16 +649,6 @@ pub fn start() {
                 })
                 .is_animating(|_s: &PhoneAppState| true)
                 .on_frame(move |s: &mut PhoneAppState, frame: &mut RelicFrame<'_>| {
-                    let dev = frame.device();
-                    // Avoid Relic 625eccc WebGPU RenderBundle StencilReadOnly validation mismatch
-                    let renderer = frame.pool_mut().viewport_mut(dev, 0).renderer_mut();
-                    if renderer.render_bundles() {
-                        renderer.set_render_bundles(false);
-                    }
-                    if renderer.depth_prepass() {
-                        renderer.set_depth_prepass(false);
-                    }
-
                     let (px_w, px_h) = frame.slot_pixel_size(0).unwrap_or((390, 844));
                     let aspect = px_w as f32 / px_h.max(1) as f32;
 

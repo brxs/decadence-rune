@@ -116,10 +116,19 @@ pub struct HostScene {
     flying_cards: Vec<FlyingCard>,
     /// Ambient particle seeds.
     particle_seeds: Vec<[f32; 4]>,
-    /// Cached static geometries & line segments (avoid per-frame CPU tessellation).
+    /// Cached static geometries & line segments (avoid per-frame CPU tessellation & GPU buffer churn).
     geom_table_slab: Geometry,
     geom_table_rim: Geometry,
     geom_table_glow: Geometry,
+    geom_numogram_ring: Geometry,
+    geom_target_ring: Geometry,
+    geom_spark_sphere: Geometry,
+    geom_pylon_base: Geometry,
+    geom_pylon_pedestal: Geometry,
+    geom_pylon_led: Geometry,
+    geom_card_body: Geometry,
+    geom_card_plane: Geometry,
+    geom_holo_plane: Geometry,
     polar_grid_segs: Vec<[Vec3; 2]>,
     polar_tick_segs: Vec<[Vec3; 2]>,
     cross_arms: [(Geometry, Vec3); 4],
@@ -246,6 +255,15 @@ impl HostScene {
             geom_table_slab: Geometry::from(CylinderGeometry::new(5.35, 5.5, 0.28, 48)),
             geom_table_rim: Geometry::from(TorusGeometry::new(5.38, 0.09, 8, 56)),
             geom_table_glow: Geometry::from(TorusGeometry::new(5.26, 0.018, 6, 56)),
+            geom_numogram_ring: Geometry::from(TorusGeometry::new(1.0, 0.11, 8, 20)),
+            geom_target_ring: Geometry::from(TorusGeometry::new(1.0, 0.042, 8, 28)),
+            geom_spark_sphere: Geometry::from(SphereGeometry::new(0.055, 8)),
+            geom_pylon_base: Geometry::from(BoxGeometry::new(0.56, 0.14, 0.56)),
+            geom_pylon_pedestal: Geometry::from(BoxGeometry::new(0.38, 0.62, 0.30)),
+            geom_pylon_led: Geometry::from(BoxGeometry::new(0.055, 0.36, 0.03)),
+            geom_card_body: Geometry::from(BoxGeometry::new(0.72, 1.06, 0.034)),
+            geom_card_plane: Geometry::from(PlaneGeometry::new(0.70, 1.04)),
+            geom_holo_plane: Geometry::from(PlaneGeometry::new(0.68, 1.02)),
             polar_grid_segs,
             polar_tick_segs,
             cross_arms,
@@ -504,7 +522,6 @@ impl HostScene {
 
     fn build_atlantean_cross(&self, scene: &mut Scene, accent_hex: u32, dim_hex: u32, _sub_t: f32) {
         let arm_mat = StandardMaterial::metal_hex(0x09100C, 0.48);
-        let strip_mat = StandardMaterial::emissive_hex(accent_hex, 1.50);
 
         for (geom, pos) in &self.cross_arms {
             scene.add_mesh(
@@ -514,58 +531,34 @@ impl HostScene {
         }
 
         // 4 Stark T-bar terminals at North, West, East, Deep-South — sleek matte-black bars
-        // with clean 12-edge rectangular neon perimeter (NO diagonal triangle wireframe!) + glowing strip.
+        // with clean 12-edge rectangular neon perimeter + GPU AA emissive glowing strip.
         let tbar_sizes: [Vec3; 4] = [
             Vec3::new(1.55, 0.05, 0.24),
             Vec3::new(1.75, 0.05, 0.24),
             Vec3::new(0.24, 0.05, 1.55),
             Vec3::new(0.24, 0.05, 1.55),
         ];
-        for (idx, (geom, pos, _inner)) in self.cross_tbars.iter().enumerate() {
+        let mut tbar_strips = Vec::with_capacity(self.cross_tbars.len());
+        for (idx, (geom, pos, inner)) in self.cross_tbars.iter().enumerate() {
             let t = Transform::from_translation(*pos);
             scene.add_mesh(Mesh::new(geom.clone(), arm_mat.clone()).with_transform(t));
             let size = tbar_sizes[idx % tbar_sizes.len()];
             let edges = box_outline_segments(*pos, size + Vec3::splat(0.01));
             scene.add_lines(LineSegments::from_hex(&edges, accent_hex, 1.0));
-            let strip_size = if size.x > size.z {
-                Vec3::new(size.x * 0.88, 0.012, 0.044)
-            } else {
-                Vec3::new(0.044, 0.012, size.z * 0.88)
-            };
-            scene.add_mesh(
-                Mesh::new(
-                    BoxGeometry::new(strip_size.x, strip_size.y, strip_size.z),
-                    strip_mat.clone(),
-                )
-                .with_transform(Transform::from_translation(*pos + Vec3::new(0.0, 0.028, 0.0))),
-            );
+            tbar_strips.push(*inner);
         }
+        scene.add_lines(
+            LineSegments::from_hex(&tbar_strips, accent_hex, 1.0)
+                .with_width_px(3.5)
+                .with_emissive(1.5),
+        );
 
-        // Illuminated edge-rails along Atlantean Cross arms & OPEN center square
-        let ry = 0.048;
-        let hw = 0.34;
-        let rail_meshes: [(Vec3, Vec3); 12] = [
-            (Vec3::new(0.0, ry, -hw), Vec3::new(hw * 2.0 + 0.04, 0.012, 0.032)),
-            (Vec3::new(0.0, ry, hw), Vec3::new(hw * 2.0 + 0.04, 0.012, 0.032)),
-            (Vec3::new(-hw, ry, 0.0), Vec3::new(0.032, 0.012, hw * 2.0 + 0.04)),
-            (Vec3::new(hw, ry, 0.0), Vec3::new(0.032, 0.012, hw * 2.0 + 0.04)),
-            (Vec3::new(-hw, ry, -1.60), Vec3::new(0.028, 0.012, 2.40)),
-            (Vec3::new(hw, ry, -1.60), Vec3::new(0.028, 0.012, 2.40)),
-            (Vec3::new(-hw, ry, 2.22), Vec3::new(0.028, 0.012, 3.74)),
-            (Vec3::new(hw, ry, 2.22), Vec3::new(0.028, 0.012, 3.74)),
-            (Vec3::new(-1.68, ry, -hw), Vec3::new(2.64, 0.012, 0.028)),
-            (Vec3::new(-1.68, ry, hw), Vec3::new(2.64, 0.012, 0.028)),
-            (Vec3::new(1.68, ry, -hw), Vec3::new(2.64, 0.012, 0.028)),
-            (Vec3::new(1.68, ry, hw), Vec3::new(2.64, 0.012, 0.028)),
-        ];
-        for (pos, size) in rail_meshes {
-            scene.add_mesh(
-                Mesh::new(BoxGeometry::new(size.x, size.y, size.z), strip_mat.clone())
-                    .with_transform(Transform::from_translation(pos)),
-            );
-        }
-
-        scene.add_lines(LineSegments::from_hex(&self.cross_rails, accent_hex, 0.95));
+        // GPU AA HDR-emissive edge-rails along Atlantean Cross arms & OPEN center square
+        scene.add_lines(
+            LineSegments::from_hex(&self.cross_rails, accent_hex, 1.0)
+                .with_width_px(2.8)
+                .with_emissive(1.55),
+        );
 
         // Parallel inner PCB circuit traces + open center diamond
         let y = 0.054;
@@ -613,9 +606,10 @@ impl HostScene {
         for (z_idx, &p) in zones.iter().enumerate() {
             let pulse = 0.20 + 0.025 * (self.time * 3.0 + z_idx as f32).sin();
             scene.add_mesh(
-                Mesh::new(TorusGeometry::new(pulse, 0.022, 8, 20), glow_mat.clone()).with_transform(
+                Mesh::new(self.geom_numogram_ring.clone(), glow_mat).with_transform(
                     Transform::from_translation(p)
-                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                        .with_scale(Vec3::splat(pulse)),
                 ),
             );
         }
@@ -651,7 +645,7 @@ impl HostScene {
             let spark_pos =
                 zones[a].lerp(zones[b], u) + Vec3::new(0.0, (u * PI).sin() * arc_h, 0.0);
             scene.add_mesh(
-                Mesh::new(SphereGeometry::new(0.052, 8), pulse_mat.clone())
+                Mesh::new(self.geom_spark_sphere.clone(), pulse_mat)
                     .with_transform(Transform::from_translation(spark_pos)),
             );
         }
@@ -665,8 +659,8 @@ impl HostScene {
         let tc_frac = tc_t - tc_idx as f32;
         let tc_pos = zones[circuit[tc_idx]].lerp(zones[circuit[tc_idx + 1]], tc_frac);
         scene.add_mesh(
-            Mesh::new(SphereGeometry::new(0.06, 8), pulse_mat.clone())
-                .with_transform(Transform::from_translation(tc_pos)),
+            Mesh::new(self.geom_spark_sphere.clone(), pulse_mat)
+                .with_transform(Transform::from_translation(tc_pos).with_scale(Vec3::splat(1.1))),
         );
 
         bar_segs.push([zones[3], zones[7]]);
@@ -699,11 +693,11 @@ impl HostScene {
 
             // Dark monolithic Pylon base & vertical pedestal
             scene.add_mesh(
-                Mesh::new(BoxGeometry::new(0.56, 0.14, 0.56), pylon_mat.clone())
+                Mesh::new(self.geom_pylon_base.clone(), pylon_mat)
                     .with_transform(Transform::from_translation(base + Vec3::new(0.0, 0.10, 0.0))),
             );
             scene.add_mesh(
-                Mesh::new(BoxGeometry::new(0.38, 0.62, 0.30), pylon_mat.clone())
+                Mesh::new(self.geom_pylon_pedestal.clone(), pylon_mat)
                     .with_transform(Transform::from_translation(base + Vec3::new(0.0, 0.44, 0.0))),
             );
 
@@ -719,18 +713,19 @@ impl HostScene {
             };
             let led_mat = StandardMaterial::emissive_hex(accent_hex, led_intensity);
             scene.add_mesh(
-                Mesh::new(BoxGeometry::new(0.055, 0.36, 0.03), led_mat.clone())
+                Mesh::new(self.geom_pylon_led.clone(), led_mat)
                     .with_transform(Transform::from_translation(base + Vec3::new(0.0, 0.42, 0.16))),
             );
 
-            // Target highlight ring on table around next Set-1 station
+            // Target highlight ring on table around next Set-1 station (static unit torus + scale)
             if is_next_target {
                 let pulse_r = 0.52 + 0.06 * (self.time * 4.0).sin();
                 scene.add_mesh(
-                    Mesh::new(TorusGeometry::new(pulse_r, 0.022, 8, 28), led_mat.clone())
+                    Mesh::new(self.geom_target_ring.clone(), led_mat)
                         .with_transform(
                             Transform::from_translation(base + Vec3::new(0.0, 0.06, 0.0))
-                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                .with_scale(Vec3::splat(pulse_r)),
                         ),
                 );
             }
@@ -851,18 +846,13 @@ impl HostScene {
         let scale = 0.55 + 0.45 * progress;
         let holo_shader = ShaderMaterial::from_fragment(HOLO_CARD_WGSL)
             .with_texture(0, back_id)
-            .with_uniform(0, [1.45 + progress * 0.45, 0.55 + progress * 0.45, 0.0, 0.0]);
-        let front_t = Transform::from_translation(card_pos + card_rot * Vec3::new(0.0, 0.0, 0.015))
-            .with_rotation(card_rot * Quat::from_rotation_x(FRAC_PI_2));
-        let back_t = Transform::from_translation(card_pos + card_rot * Vec3::new(0.0, 0.0, -0.015))
-            .with_rotation(card_rot * Quat::from_rotation_y(PI) * Quat::from_rotation_x(FRAC_PI_2));
+            .with_uniform(0, [1.45 + progress * 0.45, 0.55 + progress * 0.45, 0.0, 0.0])
+            .with_double_sided(true);
+        let holo_t = Transform::from_translation(card_pos)
+            .with_rotation(card_rot * Quat::from_rotation_x(FRAC_PI_2))
+            .with_scale(Vec3::splat(scale));
         scene.add_mesh(
-            Mesh::from_shader(PlaneGeometry::new(0.68 * scale, 1.02 * scale), holo_shader.clone())
-                .with_transform(front_t),
-        );
-        scene.add_mesh(
-            Mesh::from_shader(PlaneGeometry::new(0.68 * scale, 1.02 * scale), holo_shader)
-                .with_transform(back_t),
+            Mesh::from_shader(self.geom_holo_plane.clone(), holo_shader).with_transform(holo_t),
         );
         let holo_edges = card_outline_segments(0.70 * scale, 1.04 * scale, 0.032);
         scene.add_lines(
@@ -911,9 +901,12 @@ impl HostScene {
 "#;
         let t = Transform::from_translation(pos).with_rotation(rot);
         // Dark obsidian card body
-        let body = BoxGeometry::new(0.72, 1.06, 0.034);
         scene.add_mesh(
-            Mesh::new(body, StandardMaterial::metal_hex(0x040705, 0.55)).with_transform(t),
+            Mesh::new(
+                self.geom_card_body.clone(),
+                StandardMaterial::metal_hex(0x040705, 0.55),
+            )
+            .with_transform(t),
         );
         // Crisp OLED-style shader card face: deep matte-black background + HDR glowing phosphor numerals
         let boost = (1.65 + emissive_strength * 0.65).clamp(1.6, 2.8);
@@ -923,14 +916,14 @@ impl HostScene {
         let front_t = Transform::from_translation(pos + rot * Vec3::new(0.0, 0.0, 0.019))
             .with_rotation(rot * Quat::from_rotation_x(FRAC_PI_2));
         scene.add_mesh(
-            Mesh::from_shader(PlaneGeometry::new(0.70, 1.04), face_shader.clone())
+            Mesh::from_shader(self.geom_card_plane.clone(), face_shader.clone())
                 .with_transform(front_t),
         );
-        // Back face so orbiting behind still shows card cleanly
+        // Back face on the opposite side of the solid obsidian body so orbiting behind shows the card cleanly
         let back_t = Transform::from_translation(pos + rot * Vec3::new(0.0, 0.0, -0.019))
             .with_rotation(rot * Quat::from_rotation_y(PI) * Quat::from_rotation_x(FRAC_PI_2));
         scene.add_mesh(
-            Mesh::from_shader(PlaneGeometry::new(0.70, 1.04), face_shader).with_transform(back_t),
+            Mesh::from_shader(self.geom_card_plane.clone(), face_shader).with_transform(back_t),
         );
 
         // Clean rectangular perimeter border around card (ZERO diagonal triangle lines!)
@@ -947,15 +940,12 @@ impl HostScene {
         seed: f32,
     ) {
         let steps = 26;
-        let mut main_segs = Vec::with_capacity(steps);
-        let mut echo_segs = Vec::with_capacity(steps);
-        let mut core_segs = Vec::with_capacity(steps);
-        let mut prev_m = a;
-        let mut prev_e = a;
-        let mut prev_c = a;
-
-        let node_mat = StandardMaterial::emissive_hex(accent_hex, 3.2);
-        let white_mat = StandardMaterial::emissive_hex(0xE8FFF0, 2.8);
+        let mut main_pts = Vec::with_capacity(steps + 1);
+        let mut echo_pts = Vec::with_capacity(steps + 1);
+        let mut core_pts = Vec::with_capacity(steps + 1);
+        main_pts.push(a);
+        echo_pts.push(a);
+        core_pts.push(a);
 
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
@@ -965,34 +955,26 @@ impl HostScene {
             let wave2 = (t * 34.0 + self.time * 24.0 + seed * 2.3).cos() * 0.11 * env;
             let lift = env * 1.15;
 
-            let curr_m = base + Vec3::new(wave2 * 0.8, lift + wave1, wave2 * 0.6);
-            let curr_e = base + Vec3::new(-wave1 * 0.6, lift * 0.90 - wave2, wave1 * 0.5);
-            let curr_c = base + Vec3::new(0.0, lift * 0.96 + wave1 * 0.35, 0.0);
-            main_segs.push([prev_m, curr_m]);
-            echo_segs.push([prev_e, curr_e]);
-            core_segs.push([prev_c, curr_c]);
-
-            // Glowing energy beads along the oscilloscope arc so it reads boldly with HDR bloom
-            if i % 3 == 0 && i < steps {
-                scene.add_mesh(
-                    Mesh::new(SphereGeometry::new(0.036 * (0.6 + env), 8), node_mat.clone())
-                        .with_transform(Transform::from_translation(curr_m)),
-                );
-            }
-            if i == steps / 2 {
-                scene.add_mesh(
-                    Mesh::new(SphereGeometry::new(0.065, 10), white_mat.clone())
-                        .with_transform(Transform::from_translation(curr_c)),
-                );
-            }
-
-            prev_m = curr_m;
-            prev_e = curr_e;
-            prev_c = curr_c;
+            main_pts.push(base + Vec3::new(wave2 * 0.8, lift + wave1, wave2 * 0.6));
+            echo_pts.push(base + Vec3::new(-wave1 * 0.6, lift * 0.90 - wave2, wave1 * 0.5));
+            core_pts.push(base + Vec3::new(0.0, lift * 0.96 + wave1 * 0.35, 0.0));
         }
-        scene.add_lines(LineSegments::from_hex(&main_segs, accent_hex, 1.0));
-        scene.add_lines(LineSegments::from_hex(&core_segs, 0xEEFFF5, 0.95));
-        scene.add_lines(LineSegments::from_hex(&echo_segs, accent_hex, 0.78));
+
+        scene.add_lines(
+            LineSegments::polyline(&main_pts, accent_hex, 1.0)
+                .with_width_px(3.6)
+                .with_emissive(2.8),
+        );
+        scene.add_lines(
+            LineSegments::polyline(&core_pts, 0xEEFFF5, 0.95)
+                .with_width_px(1.8)
+                .with_emissive(3.2),
+        );
+        scene.add_lines(
+            LineSegments::polyline(&echo_pts, accent_hex, 0.72)
+                .with_width_px(2.0)
+                .with_emissive(1.8),
+        );
     }
 
     fn build_particles(&self, scene: &mut Scene, accent_hex: u32) {

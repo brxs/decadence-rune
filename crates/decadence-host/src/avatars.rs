@@ -286,12 +286,18 @@ pub fn add_avatar_to_scene(
 
     // Active / Channeling / Volunteer holographic halo ring underneath avatar
     if active || volunteering || channel_progress > 0.01 {
+        thread_local! {
+            static AVATAR_HALO_TORUS: Geometry =
+                Geometry::from(TorusGeometry::new(1.0, 0.035, 8, 32));
+        }
         let ring_r = 0.62 + channel_progress * 0.28 + (time * 3.0).sin() * 0.03;
+        let halo_geom = AVATAR_HALO_TORUS.with(Clone::clone);
         scene.add_mesh_to(
             root,
-            Mesh::new(TorusGeometry::new(ring_r, 0.022, 8, 32), emissive.clone()).with_transform(
+            Mesh::new(halo_geom, emissive).with_transform(
                 Transform::from_xyz(0.0, -0.68, 0.0)
-                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                    .with_scale(Vec3::splat(ring_r)),
             ),
         );
     }

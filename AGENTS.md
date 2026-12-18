@@ -22,8 +22,6 @@ just serve         # serve web/ on http://127.0.0.1:8080/
 * **Pure Rust UI**: All Host and Phone UI lives in Rune (`crates/decadence-host/src/hud.rs`,
   `crates/decadence-phone/src/ui.rs`). Keep `web/index.html` strictly as a minimal WebGPU check +
   WASM loader.
-* **Relic WebGPU workaround**: Keep `set_render_bundles(false)` and `set_depth_prepass(false)` on
-  Relic viewports in `on_frame` to prevent Chrome WebGPU `StencilReadOnly` validation errors.
 * **Custom WGSL shaders**: Relic binds the texture sampler as `tex_sampler` (not `samp0`).
 * **Deployment**: `.github/workflows/pages.yml` builds both WASM bundles in CI (with Cargo +
   `wasm-bindgen-cli` caching) and deploys `web/` to GitHub Pages. `web/pkg/` is gitignored; run

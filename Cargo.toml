@@ -17,8 +17,8 @@ decadence-core = { path = "crates/decadence-core" }
 decadence-net = { path = "crates/decadence-net" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-relic = { git = "https://github.com/protocol-works/relic", rev = "a0dde9d87ebe3f144a575ae91d69077c6d04bfb1", default-features = false }
-relic-rune = { git = "https://github.com/protocol-works/relic", rev = "a0dde9d87ebe3f144a575ae91d69077c6d04bfb1" }
+relic = { git = "https://github.com/protocol-works/relic", rev = "ddbb41242a4a3c598defe4d54f0fb300586b9f91", default-features = false }
+relic-rune = { git = "https://github.com/protocol-works/relic", rev = "ddbb41242a4a3c598defe4d54f0fb300586b9f91" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6f892d4753ebf2056ffe0ce273d0731e90bce1bf", default-features = false, features = ["embedded-fonts"] }
 qrcode = { version = "0.14", default-features = false }
 wgpu = "~30.0.1"

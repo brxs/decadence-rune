@@ -379,6 +379,10 @@ pub fn start() {
     post.ssao.enabled = false;
     post.fxaa = true;
     post.cinematic = cinematic;
+    post.lens_flare = LensFlareConfig::new()
+        .with_intensity(0.14)
+        .with_threshold(1.3)
+        .with_anamorphic_stretch(0.5);
 
     let spec = AppSpec {
         setup: Some(on_setup),
@@ -403,6 +407,7 @@ pub fn start() {
                 })
                 .with_hdr_compact(true)
                 .with_shader_f16(true)
+                .with_subgroups(true)
                 .post_processing(Some(post))
                 .on_tick(|s: &mut HostAppState, dt: f32| {
                     if s.copied_flash > 0.0 {

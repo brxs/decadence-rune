@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 decadence-core.workspace = true
 decadence-net.workspace = true
-relic = { workspace = true, features = ["wide-lines", "postfx-cinematic"] }
+relic = { workspace = true, features = ["wide-lines", "postfx-cinematic", "lens-flare"] }
 relic-rune.workspace = true
 rune.workspace = true
 qrcode.workspace = true

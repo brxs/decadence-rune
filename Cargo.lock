@@ -4011,7 +4011,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "relic"
 version = "0.1.0-dev"
-source = "git+https://github.com/protocol-works/relic?rev=a0dde9d87ebe3f144a575ae91d69077c6d04bfb1#a0dde9d87ebe3f144a575ae91d69077c6d04bfb1"
+source = "git+https://github.com/protocol-works/relic?rev=ddbb41242a4a3c598defe4d54f0fb300586b9f91#ddbb41242a4a3c598defe4d54f0fb300586b9f91"
 dependencies = [
  "relic-core",
  "relic-physics",
@@ -4021,7 +4021,7 @@ dependencies = [
 [[package]]
 name = "relic-core"
 version = "0.1.0-dev"
-source = "git+https://github.com/protocol-works/relic?rev=a0dde9d87ebe3f144a575ae91d69077c6d04bfb1#a0dde9d87ebe3f144a575ae91d69077c6d04bfb1"
+source = "git+https://github.com/protocol-works/relic?rev=ddbb41242a4a3c598defe4d54f0fb300586b9f91#ddbb41242a4a3c598defe4d54f0fb300586b9f91"
 dependencies = [
  "glam",
  "pulp",
@@ -4030,7 +4030,7 @@ dependencies = [
 [[package]]
 name = "relic-physics"
 version = "0.1.0-dev"
-source = "git+https://github.com/protocol-works/relic?rev=a0dde9d87ebe3f144a575ae91d69077c6d04bfb1#a0dde9d87ebe3f144a575ae91d69077c6d04bfb1"
+source = "git+https://github.com/protocol-works/relic?rev=ddbb41242a4a3c598defe4d54f0fb300586b9f91#ddbb41242a4a3c598defe4d54f0fb300586b9f91"
 dependencies = [
  "glam",
  "pulp",
@@ -4040,7 +4040,7 @@ dependencies = [
 [[package]]
 name = "relic-render"
 version = "0.1.0-dev"
-source = "git+https://github.com/protocol-works/relic?rev=a0dde9d87ebe3f144a575ae91d69077c6d04bfb1#a0dde9d87ebe3f144a575ae91d69077c6d04bfb1"
+source = "git+https://github.com/protocol-works/relic?rev=ddbb41242a4a3c598defe4d54f0fb300586b9f91#ddbb41242a4a3c598defe4d54f0fb300586b9f91"
 dependencies = [
  "bytemuck",
  "glam",
@@ -4052,7 +4052,7 @@ dependencies = [
 [[package]]
 name = "relic-rune"
 version = "0.1.0-dev"
-source = "git+https://github.com/protocol-works/relic?rev=a0dde9d87ebe3f144a575ae91d69077c6d04bfb1#a0dde9d87ebe3f144a575ae91d69077c6d04bfb1"
+source = "git+https://github.com/protocol-works/relic?rev=ddbb41242a4a3c598defe4d54f0fb300586b9f91#ddbb41242a4a3c598defe4d54f0fb300586b9f91"
 dependencies = [
  "relic",
  "rune",
